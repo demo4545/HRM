@@ -37,18 +37,6 @@ function parseIsoDate(value: string): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function parseBirthdayLeaveDate(birthdayDate: string): Date | null {
-  const formatted = formatBirthdayLeaveDate(birthdayDate);
-  const slashMatch = formatted.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (!slashMatch) return null;
-
-  const day = Number(slashMatch[1]);
-  const month = Number(slashMatch[2]);
-  const year = Number(slashMatch[3]);
-  const date = new Date(year, month - 1, day);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
 function getLeaveDatesBetween(start: Date, end: Date): Date[] {
   const dates: Date[] = [];
   const current = new Date(start);
@@ -146,43 +134,46 @@ export const POST = withActiveSession(async (req, user) => {
     const reason = String(body.reason ?? "").trim();
 
     if (leaveType === "birthday") {
-      const requestedDate = String(body.fromDate ?? "").trim();
-      let birthdayDate: Date | null = null;
+      // Birthday leave is only valid on the employee's own birthday (this year).
+      // The date always comes from the employee profile, never from the client.
+      const leaveDateIso = formatBirthdayLeaveDateIso(employee!.birthdayDate ?? "");
+      const isoParts = leaveDateIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
 
-      if (requestedDate) {
-        birthdayDate = parseIsoDate(requestedDate);
-        if (!birthdayDate) {
-          return NextResponse.json(
-            {
-              success: false,
-              message: "Invalid birthday leave date",
-            },
-            { status: 400 },
-          );
-        }
-      } else if (employee!.birthdayDate) {
-        birthdayDate = parseBirthdayLeaveDate(employee!.birthdayDate);
-      }
-
-      if (!birthdayDate) {
+      if (!isoParts) {
         return NextResponse.json(
           {
             success: false,
-            message: "Birthday leave date is required",
+            message:
+              "Your date of birth is not set on your profile. Please ask HR to add it before applying for birthday leave.",
           },
           { status: 400 },
         );
       }
 
-      const leaveDateIso =
-        requestedDate ||
-        `${birthdayDate.getFullYear()}-${String(birthdayDate.getMonth() + 1).padStart(2, "0")}-${String(birthdayDate.getDate()).padStart(2, "0")}`;
+      const requestedDate = String(body.fromDate ?? "").trim();
+      if (requestedDate && requestedDate !== leaveDateIso) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Birthday leave can only be applied on your birthday (${formatIsoDateLabel(leaveDateIso)}).`,
+          },
+          { status: 400 },
+        );
+      }
+
+      const birthdayDate = new Date(
+        Number(isoParts[1]),
+        Number(isoParts[2]) - 1,
+        Number(isoParts[3]),
+      );
+
       const today = formatIsoDate();
       if (leaveDateIso < today) {
         return NextResponse.json(
           {
             success: false,
-            message: "Cannot apply leave for past dates",
+            message:
+              "Your birthday this year has already passed, so birthday leave can no longer be applied.",
           },
           { status: 400 },
         );

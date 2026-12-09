@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,6 +23,9 @@ import type {
   OfficeNetwork,
   RemoteAccessEmployee,
 } from "@/lib/network-access/types";
+
+/** Dropdown value that means "every employee not already unrestricted". */
+const ALL_EMPLOYEES_VALUE = "all";
 
 type EmployeeOption = {
   sheetRow: number;
@@ -72,6 +76,7 @@ export default function NetworkAccessSettingsPage() {
   const [wfhDate, setWfhDate] = useState(localTodayIso());
   const [wfhNote, setWfhNote] = useState("");
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [confirmAddAll, setConfirmAddAll] = useState(false);
 
   const remoteSheetRows = useMemo(
     () => new Set(remoteEmployees.map((row) => row.employeeSheetRow)),
@@ -91,7 +96,10 @@ export default function NetworkAccessSettingsPage() {
       const [networksRes, settingsRes, wfhRes, employeesRes, publicIp] = await Promise.all([
         fetch("/api/network-access/office-networks", { credentials: "include", cache: "no-store" }),
         fetch("/api/network-access/settings", { credentials: "include", cache: "no-store" }),
-        fetch("/api/network-access/company-wfh-days", { credentials: "include", cache: "no-store" }),
+        fetch("/api/network-access/company-wfh-days", {
+          credentials: "include",
+          cache: "no-store",
+        }),
         fetch("/api/employee?pageSize=200&status=Active", {
           credentials: "include",
           cache: "no-store",
@@ -261,7 +269,71 @@ export default function NetworkAccessSettingsPage() {
     }
   };
 
+  const postRemoteEmployee = async (employee: EmployeeOption) => {
+    const res = await fetch("/api/network-access/settings", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        employeeSheetRow: employee.sheetRow,
+        employeeId: employee.employeeId,
+        employeeName: employee.name,
+      }),
+    });
+    const json = await readResponseJson<{ success: boolean; message?: string }>(res, "action");
+    if (!json.success) throw new Error(json.message ?? "Failed to add remote employee");
+  };
+
+  const addAllRemoteEmployees = async () => {
+    const targets = [...availableEmployees];
+    if (targets.length === 0) {
+      setConfirmAddAll(false);
+      setError("Every employee already has unrestricted access.");
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    let added = 0;
+    let failed = 0;
+    try {
+      // A few at a time so the server and Firestore are not flooded.
+      const batchSize = 5;
+      for (let i = 0; i < targets.length; i += batchSize) {
+        const results = await Promise.allSettled(
+          targets.slice(i, i + batchSize).map((employee) => postRemoteEmployee(employee)),
+        );
+        for (const result of results) {
+          if (result.status === "fulfilled") added += 1;
+          else failed += 1;
+        }
+      }
+
+      setRemoteSheetRow("");
+      if (added > 0) {
+        setMessage(`${added} employee${added === 1 ? "" : "s"} can now access from any network.`);
+      }
+      if (failed > 0) {
+        setError(
+          `${failed} employee${failed === 1 ? "" : "s"} could not be added. Please try again.`,
+        );
+      }
+      await loadAll();
+    } catch (err) {
+      setError(toUserFacingActionError(err));
+    } finally {
+      setConfirmAddAll(false);
+      setSaving(false);
+    }
+  };
+
   const addRemoteEmployee = async () => {
+    if (remoteSheetRow === ALL_EMPLOYEES_VALUE) {
+      setConfirmAddAll(true);
+      return;
+    }
+
     const sheetRow = Number(remoteSheetRow);
     const employee = employees.find((row) => row.sheetRow === sheetRow);
     if (!employee) {
@@ -338,7 +410,9 @@ export default function NetworkAccessSettingsPage() {
       if (!json.success) throw new Error(json.message ?? "Failed to add company WFH day");
       setWfhNote("");
       setWfhDate(localTodayIso());
-      setMessage(`Company WFH day added for ${formatWfhDate(wfhDate)}. Wi‑Fi restriction is off for everyone that day.`);
+      setMessage(
+        `Company WFH day added for ${formatWfhDate(wfhDate)}. Wi‑Fi restriction is off for everyone that day.`,
+      );
       await loadAll();
     } catch (err) {
       setError(toUserFacingActionError(err));
@@ -570,6 +644,9 @@ export default function NetworkAccessSettingsPage() {
                   disabled={saving || loading}
                 >
                   <option value="">Select</option>
+                  {availableEmployees.length > 0 ? (
+                    <option value={ALL_EMPLOYEES_VALUE}>All Employees</option>
+                  ) : null}
                   {availableEmployees.map((employee) => (
                     <option key={employee.sheetRow} value={String(employee.sheetRow)}>
                       {employee.name}
@@ -627,8 +704,8 @@ export default function NetworkAccessSettingsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-ex-muted text-xs">
-            On these dates, every employee can punch in / out from home — no need to add each
-            person to the remote access list. Restriction turns back on the next day.
+            On these dates, every employee can punch in / out from home — no need to add each person
+            to the remote access list. Restriction turns back on the next day.
           </p>
           <div className="grid gap-3 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto] sm:items-end">
             <div className="space-y-2">
@@ -703,6 +780,30 @@ export default function NetworkAccessSettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      <ConfirmationDialog
+        open={confirmAddAll}
+        title="Allow all employees from any network?"
+        description={
+          <>
+            This adds{" "}
+            <span className="text-ex-primary font-medium">{availableEmployees.length}</span>{" "}
+            employee{availableEmployees.length === 1 ? "" : "s"} to the unrestricted list. They will
+            be able to sign in from any network even when the Office Wi‑Fi restriction is on, which
+            effectively switches the restriction off for them. You can remove people from the list
+            again at any time.
+          </>
+        }
+        confirmText="Add all employees"
+        confirmVariant="primary"
+        busy={saving}
+        busyText="Adding…"
+        iconContainerClassName="bg-amber-500"
+        onCancel={() => {
+          if (!saving) setConfirmAddAll(false);
+        }}
+        onConfirm={() => void addAllRemoteEmployees()}
+      />
 
       {pendingDelete ? (
         <div

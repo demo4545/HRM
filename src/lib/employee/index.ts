@@ -35,6 +35,8 @@ export {
   splitPersonName,
   joinPersonName,
   validateEmployeeForm,
+  validateRequiredDocuments,
+  REQUIRED_NEW_EMPLOYEE_DOCUMENTS,
   firstEmployeeValidationMessage,
   maxBirthDateForMinAge,
   todayIsoDate,

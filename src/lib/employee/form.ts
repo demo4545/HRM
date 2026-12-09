@@ -28,6 +28,7 @@ export const initialEmployeeForm = {
   profileImage: "",
   position: "",
   email: "",
+  workEmail: "",
   username: "",
   password: "",
   contactNumber: "",
@@ -97,6 +98,11 @@ const SHEET_KEY_TO_FORM: Record<string, keyof EmployeeFormState> = {
   birthday_date: "birthdayDate",
   joining_date: "joiningDate",
   email: "email",
+  work_email: "workEmail",
+  work_mail: "workEmail",
+  office_email: "workEmail",
+  official_email: "workEmail",
+  company_email: "workEmail",
   username: "username",
   user_name: "username",
   login_username: "username",
@@ -186,6 +192,7 @@ export const REQUIRED_EMPLOYEE_FORM_HEADERS: ReadonlyArray<{
 }> = [
   { formKey: "bankAccountNumber", header: "Bank Account Number" },
   { formKey: "ifscCode", header: "IFSC Code" },
+  { formKey: "workEmail", header: "Work Email" },
 ];
 
 export function ensureRequiredEmployeeFormHeaders(headers: string[]): string[] {
@@ -245,6 +252,7 @@ export function sheetRowToForm(headers: string[], row: string[]): EmployeeFormSt
     salary: "",
     profileImage: "",
     email: "",
+    workEmail: "",
     username: "",
     password: "",
     contactNumber: "",

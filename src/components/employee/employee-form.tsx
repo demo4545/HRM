@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { CheckCircle2, ExternalLink, FileText, Upload } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -20,8 +21,6 @@ import {
   initialEmployeeForm,
   hidesEmploymentFields,
   IFSC_CODE_LENGTH,
-  maskAadhar,
-  maskPan,
   maxBirthDateForMinAge,
   sanitizePersonNameInput,
   splitPersonName,
@@ -29,6 +28,7 @@ import {
   sheetRowToForm,
   todayIsoDate,
   validateEmployeeForm,
+  validateRequiredDocuments,
   type EmployeeFieldErrors,
   type EmployeeFormState,
 } from "@/lib/employee";
@@ -46,7 +46,11 @@ import {
   type PositionOption,
 } from "@/lib/employee/positions";
 import { Select } from "../ui/select";
-import { resolveProfileImageSrc } from "@/lib/employee/documents";
+import {
+  getDocumentDisplayName,
+  getDocumentHref,
+  resolveProfileImageSrc,
+} from "@/lib/employee/documents";
 import { type DocumentField, FileUploaderField } from "../ui/file-uploader";
 import { IndianPhoneInput } from "../ui/indian-phone-input";
 import { SkillsChipsInput } from "../ui/skills-chips-input";
@@ -60,6 +64,7 @@ function FormField({
   className,
   error,
   optional,
+  required,
 }: {
   label: string;
   id: string;
@@ -67,11 +72,17 @@ function FormField({
   className?: string;
   error?: string;
   optional?: boolean;
+  required?: boolean;
 }) {
   return (
     <div className={className ?? "space-y-2"}>
       <Label htmlFor={id}>
         {label}
+        {required ? (
+          <span className="ml-0.5 text-red-600 dark:text-red-400" aria-hidden="true">
+            *
+          </span>
+        ) : null}
         {optional ? <span className="text-ex-muted font-normal"> (optional)</span> : null}
       </Label>
       {children}
@@ -104,8 +115,7 @@ export function EmployeeForm({
   const { pushToast } = useNotifications();
   const canManage = user ? canManageEmployees(user.role) : false;
   const canEditRole = user?.role === ROLES.HR_MANAGER || user?.role === ROLES.SUPER_ADMIN;
-  const canEditLastIncrement =
-    user?.role !== ROLES.EMPLOYEE && user?.role !== ROLES.INTERN;
+  const canEditLastIncrement = user?.role !== ROLES.EMPLOYEE && user?.role !== ROLES.INTERN;
   const isEdit = mode === "edit";
 
   const [form, setForm] = useState<EmployeeFormState>(initialEmployeeForm);
@@ -124,6 +134,11 @@ export function EmployeeForm({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [documentFiles, setDocumentFiles] = useState<Partial<Record<DocumentField, File>>>({});
+  const [existingDocuments, setExistingDocuments] = useState<{
+    pancard: string;
+    aadharCard: string;
+    marksheet: string;
+  }>({ pancard: "", aadharCard: "", marksheet: "" });
   const [profileImagePreview, setProfileImagePreview] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<EmployeeFieldErrors>({});
 
@@ -188,7 +203,13 @@ export function EmployeeForm({
 
           const headers = (result.headers as string[]) ?? [];
           setSheetHeaders(headers);
-          setForm(sheetRowToForm(headers, (result.row as string[]) ?? []));
+          const loadedForm = sheetRowToForm(headers, (result.row as string[]) ?? []);
+          setForm(loadedForm);
+          setExistingDocuments({
+            pancard: loadedForm.pancard,
+            aadharCard: loadedForm.aadharCard,
+            marksheet: loadedForm.marksheet,
+          });
           return;
         }
 
@@ -208,7 +229,13 @@ export function EmployeeForm({
 
           const headers = (result.headers as string[]) ?? [];
           setSheetHeaders(headers);
-          setForm(sheetRowToForm(headers, (result.row as string[]) ?? []));
+          const loadedForm = sheetRowToForm(headers, (result.row as string[]) ?? []);
+          setForm(loadedForm);
+          setExistingDocuments({
+            pancard: loadedForm.pancard,
+            aadharCard: loadedForm.aadharCard,
+            marksheet: loadedForm.marksheet,
+          });
           return;
         }
 
@@ -483,6 +510,12 @@ export function EmployeeForm({
 
     setDocumentFiles((prev) => ({ ...prev, [field]: file }));
     setForm((prev) => ({ ...prev, [field]: file.name }));
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
 
     if (field === "profileImage") {
       setProfileImagePreview((prev) => {
@@ -582,7 +615,16 @@ export function EmployeeForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const errors = validateEmployeeForm(form);
+    const errors = isEdit
+      ? validateEmployeeForm(form)
+      : {
+          ...validateEmployeeForm(form, {
+            requireBankDetails: true,
+            requireCredentials: true,
+            requireWorkEmail: true,
+          }),
+          ...validateRequiredDocuments(documentFiles),
+        };
     setFieldErrors(errors);
 
     if (Object.keys(errors).length > 0) {
@@ -608,6 +650,7 @@ export function EmployeeForm({
             <CardContent className="grid gap-4 sm:grid-cols-2">
               <FormField
                 label="First Name"
+                required
                 id="firstName"
                 error={fieldErrors.name && !firstName.trim() ? fieldErrors.name : undefined}
               >
@@ -622,6 +665,7 @@ export function EmployeeForm({
 
               <FormField
                 label="Last Name"
+                required
                 id="lastName"
                 error={fieldErrors.name && firstName.trim() ? fieldErrors.name : undefined}
               >
@@ -634,7 +678,7 @@ export function EmployeeForm({
                 />
               </FormField>
 
-              <FormField label="Role" id="role" error={fieldErrors.role}>
+              <FormField label="Role" required id="role" error={fieldErrors.role}>
                 <Select
                   id="role"
                   value={form.role}
@@ -651,7 +695,12 @@ export function EmployeeForm({
                 </Select>
               </FormField>
 
-              <FormField label="Birthday date" id="birthdayDate" error={fieldErrors.birthdayDate}>
+              <FormField
+                label="Birthday date"
+                required
+                id="birthdayDate"
+                error={fieldErrors.birthdayDate}
+              >
                 <DateInput
                   id="birthdayDate"
                   value={form.birthdayDate}
@@ -663,7 +712,7 @@ export function EmployeeForm({
               </FormField>
 
               <div className="space-y-2 sm:col-span-2">
-                <FormField label="Address" id="address" error={fieldErrors.address}>
+                <FormField label="Address" required id="address" error={fieldErrors.address}>
                   <Textarea
                     id="address"
                     value={form.address}
@@ -676,7 +725,7 @@ export function EmployeeForm({
                 </FormField>
               </div>
 
-              <FormField label="PAN number" id="panNumber" error={fieldErrors.panNumber}>
+              <FormField label="PAN number" required id="panNumber" error={fieldErrors.panNumber}>
                 <Input
                   id="panNumber"
                   value={form.panNumber}
@@ -691,6 +740,7 @@ export function EmployeeForm({
 
               <FormField
                 label="Aadhaar number"
+                required
                 id="aadharNumber"
                 error={fieldErrors.aadharNumber}
               >
@@ -711,7 +761,7 @@ export function EmployeeForm({
                 label="Bank Account Number"
                 id="bankAccountNumber"
                 error={fieldErrors.bankAccountNumber}
-                optional
+                required={!isEdit}
               >
                 <Input
                   id="bankAccountNumber"
@@ -725,7 +775,12 @@ export function EmployeeForm({
                 />
               </FormField>
 
-              <FormField label="IFSC code" id="ifscCode" error={fieldErrors.ifscCode} optional>
+              <FormField
+                label="IFSC code"
+                id="ifscCode"
+                error={fieldErrors.ifscCode}
+                required={!isEdit}
+              >
                 <Input
                   id="ifscCode"
                   value={form.ifscCode}
@@ -739,38 +794,102 @@ export function EmployeeForm({
             </CardContent>
           </Card>
 
-          {!isEdit ? (
-            <Card>
-              <CardHeader>
-                <CardTitle>Documents</CardTitle>
-              </CardHeader>
-              <CardContent className="grid gap-4 sm:grid-cols-2">
-                <FormField label="PAN Card" id="pancard">
-                  <FileUploaderField
-                    id="pancard"
-                    fileName={form.pancard}
-                    onChange={handleFile("pancard")}
-                  />
-                </FormField>
+          <Card>
+            <CardHeader>
+              <CardTitle>Documents</CardTitle>
+              <p className="text-ex-muted text-sm">
+                View your uploaded documents or select a replacement. Existing files remain
+                unchanged until you save your changes.
+              </p>
+            </CardHeader>
+            <CardContent className="grid gap-4 sm:grid-cols-2">
+              {(
+                [
+                  { field: "pancard", label: "PAN Card" },
+                  { field: "aadharCard", label: "Aadhaar Card" },
+                  { field: "marksheet", label: "Marksheet" },
+                ] as const
+              ).map(({ field, label }) => {
+                const selectedFile = documentFiles[field];
+                const existingValue = existingDocuments[field] || (!isEdit ? form[field] : "");
+                const existingName = getDocumentDisplayName(field, existingValue);
+                const existingHref = getDocumentHref(existingValue);
+                const selectedName = selectedFile?.name;
 
-                <FormField label="Aadhaar Card" id="aadharCard">
-                  <FileUploaderField
-                    id="aadharCard"
-                    fileName={form.aadharCard}
-                    onChange={handleFile("aadharCard")}
-                  />
-                </FormField>
+                return (
+                  <div key={field} className="border-ex-border space-y-3 rounded-lg border p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor={`document-${field}`}>{label}</Label>
+                      {selectedFile ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-1 text-xs font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                          Replacement selected
+                        </span>
+                      ) : existingValue ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-1 text-xs font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                          <CheckCircle2 className="size-3.5" aria-hidden />
+                          Uploaded
+                        </span>
+                      ) : (
+                        <span className="text-ex-muted text-xs">Not uploaded</span>
+                      )}
+                    </div>
 
-                <FormField label="Marksheet" id="marksheet">
-                  <FileUploaderField
-                    id="marksheet"
-                    fileName={form.marksheet}
-                    onChange={handleFile("marksheet")}
-                  />
-                </FormField>
-              </CardContent>
-            </Card>
-          ) : null}
+                    {selectedFile ? (
+                      <div className="flex min-w-0 items-center gap-2 text-sm">
+                        <FileText className="text-ex-muted size-4 shrink-0" aria-hidden />
+                        <span className="truncate" title={selectedName}>
+                          {selectedName}
+                        </span>
+                      </div>
+                    ) : existingValue ? (
+                      <div className="flex min-w-0 items-center gap-2 text-sm">
+                        <FileText className="text-ex-muted size-4 shrink-0" aria-hidden />
+                        <span className="truncate" title={existingName}>
+                          {existingName || label}
+                        </span>
+                      </div>
+                    ) : (
+                      <p className="text-ex-muted text-sm">No document uploaded yet.</p>
+                    )}
+
+                    {selectedFile ? (
+                      <p className="text-ex-muted text-xs">
+                        Select <strong>Save Changes</strong> below to upload this replacement.
+                      </p>
+                    ) : null}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!selectedFile && existingHref ? (
+                        <a
+                          href={existingHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-ex-secondary hover:bg-ex-surface inline-flex h-8 items-center gap-1 rounded-md px-2 text-sm font-medium hover:underline"
+                        >
+                          <ExternalLink className="size-3.5" aria-hidden />
+                          View
+                        </a>
+                      ) : null}
+                      <Input
+                        id={`document-${field}`}
+                        type="file"
+                        accept=".pdf,.jpg,.jpeg,.png"
+                        onChange={handleFile(field)}
+                        className="sr-only"
+                      />
+                      <Label
+                        htmlFor={`document-${field}`}
+                        className="border-ex-border bg-ex-bg hover:bg-ex-surface inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border px-3 text-sm font-medium transition-colors"
+                      >
+                        <Upload className="size-3.5" aria-hidden />
+                        {existingValue || selectedFile ? "Replace" : "Upload"}
+                      </Label>
+                    </div>
+                  </div>
+                );
+              })}
+            </CardContent>
+          </Card>
 
           <Card>
             <CardHeader>
@@ -780,6 +899,7 @@ export function EmployeeForm({
               <div className="mb-4 grid gap-4 sm:grid-cols-2">
                 <FormField
                   label="Contact Name"
+                  required
                   id="parentName"
                   error={fieldErrors.parentName}
                 >
@@ -793,6 +913,7 @@ export function EmployeeForm({
                 </FormField>
                 <FormField
                   label="Contact Number"
+                  required
                   id="parentContact"
                   error={fieldErrors.parentContact}
                 >
@@ -805,7 +926,12 @@ export function EmployeeForm({
                   />
                 </FormField>
               </div>
-              <FormField label="Relationship" id="parentDetails" error={fieldErrors.parentDetails}>
+              <FormField
+                label="Relationship"
+                required
+                id="parentDetails"
+                error={fieldErrors.parentDetails}
+              >
                 <Select
                   id="parentDetails"
                   value={
@@ -865,7 +991,7 @@ export function EmployeeForm({
                 </div>
 
                 <div className="space-y-2">
-                  <FormField label="Position" id="position" error={fieldErrors.position}>
+                  <FormField label="Position" required id="position" error={fieldErrors.position}>
                     <Select
                       id="position"
                       value={showAddPosition ? ADD_NEW_POSITION_VALUE : form.position}
@@ -884,9 +1010,7 @@ export function EmployeeForm({
                       disabled={positionsLoading || submitting}
                       aria-invalid={Boolean(fieldErrors.position)}
                     >
-                      <option value="">
-                        {positionsLoading ? "Loading positions…" : "Select"}
-                      </option>
+                      <option value="">{positionsLoading ? "Loading positions…" : "Select"}</option>
                       {visiblePositionOptions.map((position) => (
                         <option key={position.value} value={position.value}>
                           {position.label}
@@ -926,7 +1050,7 @@ export function EmployeeForm({
                 </div>
 
                 <div className="space-y-2">
-                  <FormField label="Email" id="email" error={fieldErrors.email}>
+                  <FormField label="Email" required id="email" error={fieldErrors.email}>
                     <Input
                       id="email"
                       type="email"
@@ -941,7 +1065,27 @@ export function EmployeeForm({
 
                 <div className="space-y-2">
                   <FormField
+                    label="Work Email"
+                    id="workEmail"
+                    error={fieldErrors.workEmail}
+                    required={!isEdit}
+                  >
+                    <Input
+                      id="workEmail"
+                      type="email"
+                      value={form.workEmail}
+                      onChange={update("workEmail")}
+                      placeholder="firstname.lastname@exhibytesolution.com"
+                      autoComplete="off"
+                      aria-invalid={Boolean(fieldErrors.workEmail)}
+                    />
+                  </FormField>
+                </div>
+
+                <div className="space-y-2">
+                  <FormField
                     label="Contact number"
+                    required
                     id="contactNumber"
                     error={fieldErrors.contactNumber}
                   >
@@ -957,30 +1101,36 @@ export function EmployeeForm({
                 </div>
 
                 <div className="space-y-2">
-                  <FormField label="Username" id="username">
+                  <FormField
+                    label="Username"
+                    id="username"
+                    error={fieldErrors.username}
+                    required={!isEdit}
+                  >
                     <Input
                       id="username"
                       value={form.username}
                       onChange={update("username")}
-                      placeholder="Optional — defaults to email before @"
+                      placeholder="Enter username"
                       autoComplete="off"
+                      aria-invalid={Boolean(fieldErrors.username)}
                     />
-                    <p className="text-ex-muted text-xs">
-                      Leave blank to use the part of the email before @.
-                    </p>
                   </FormField>
                 </div>
 
                 <div className="space-y-2">
-                  <FormField label="Password" id="password" error={fieldErrors.password}>
+                  <FormField
+                    label="Password"
+                    id="password"
+                    error={fieldErrors.password}
+                    required={!isEdit}
+                  >
                     <PasswordInput
                       id="password"
                       value={form.password}
                       onChange={update("password")}
                       placeholder={
-                        isEdit
-                          ? "Leave blank to keep current password"
-                          : "Leave blank to auto-generate (stored encrypted)"
+                        isEdit ? "Leave blank to keep current password" : "Enter password"
                       }
                       autoComplete="new-password"
                       aria-invalid={Boolean(fieldErrors.password)}
@@ -988,14 +1138,14 @@ export function EmployeeForm({
                     <p className="text-ex-muted text-xs">
                       {isEdit
                         ? "If set, must be 8+ characters with uppercase, number, and special character (@, !, etc.)."
-                        : "Leave blank to auto-generate. If entered: 8+ characters with one uppercase letter, one number, and one special character (@, !, etc.). Stored encrypted."}
+                        : "8+ characters with one uppercase letter, one number, and one special character (@, !, etc.). Stored encrypted."}
                     </p>
                   </FormField>
                 </div>
 
                 {!hideEmploymentFields ? (
                   <>
-                  {canManage ? (
+                    {canManage ? (
                       <div className="space-y-2">
                         <FormField label="Salary (monthly)" id="salary" error={fieldErrors.salary}>
                           <Input
@@ -1030,6 +1180,7 @@ export function EmployeeForm({
                     <div className="space-y-2">
                       <FormField
                         label="Joining Date"
+                        required
                         id="joiningDate"
                         error={fieldErrors.joiningDate}
                       >
@@ -1087,7 +1238,7 @@ export function EmployeeForm({
                   <p className="text-ex-muted text-xs">
                     {skillsError
                       ? skillsError
-                        : "Enter a skill and click Add to create a tag. Click any tag to select it."}
+                      : "Enter a skill and click Add to create a tag. Click any tag to select it."}
                   </p>
                 </FormField>
               </CardContent>

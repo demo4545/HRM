@@ -109,15 +109,9 @@ function formatDeviceLine(device: { name: string; serialNumber: string }): strin
   return name || serial;
 }
 
-function SpecSection({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
+function SpecSection({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="border-ex-border space-y-1 border-b py-2 last:border-b-0 last:pb-0 first:pt-0">
+    <div className="border-ex-border space-y-1 border-b py-2 first:pt-0 last:border-b-0 last:pb-0">
       <p className="text-ex-muted text-xs font-medium">{label}</p>
       <div className="space-y-1">{children}</div>
     </div>
@@ -203,7 +197,10 @@ function SystemSpecsCard({
             {deviceSections.map((section) => (
               <SpecSection key={section.key} label={section.label}>
                 {section.items.map((item, index) => (
-                  <p key={`${section.key}-${index}`} className="text-ex-primary text-sm leading-snug wrap-break-word">
+                  <p
+                    key={`${section.key}-${index}`}
+                    className="text-ex-primary text-sm leading-snug wrap-break-word"
+                  >
                     {section.items.length > 1 ? (
                       <span className="text-ex-muted mr-1.5">{index + 1}.</span>
                     ) : null}
@@ -250,7 +247,7 @@ function SystemSpecsCard({
 
             {noteValue ? (
               <SpecSection label="Note">
-                <p className="text-ex-primary text-sm leading-relaxed whitespace-pre-wrap wrap-break-word">
+                <p className="text-ex-primary text-sm leading-relaxed wrap-break-word whitespace-pre-wrap">
                   {noteValue}
                 </p>
               </SpecSection>
@@ -287,7 +284,8 @@ export function EmployeeProfileView({
   const { user } = useAuth();
   const profileSrc = resolveProfileImageSrc(form.profileImage);
   const skills = parseSkillsValue(form.skills);
-  const showDocuments = user?.role === ROLES.HR_MANAGER || user?.role === ROLES.SUPER_ADMIN;
+  const showDocuments =
+    showAccountSettings || user?.role === ROLES.HR_MANAGER || user?.role === ROLES.SUPER_ADMIN;
   const canManage = user ? canManageEmployees(user.role) : false;
   const isInactive = !isEmployeeStatusActive(form.status);
   const hideEmploymentFields = hidesEmploymentFields({
@@ -337,6 +335,7 @@ export function EmployeeProfileView({
             </div>
 
             <ReadOnlyField label="Email" value={form.email || "—"} />
+            <ReadOnlyField label="Work Email" value={form.workEmail || "—"} />
             <ReadOnlyField label="Username" value={form.username || "—"} />
             <ReadOnlyField label="Contact" value={formatPhone(form.contactNumber)} />
             <ReadOnlyField label="Role" value={formatEmployeeRoleLabel(form.role) || "—"} />

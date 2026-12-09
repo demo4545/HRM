@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { ArrowLeft, CheckCircle2, Pencil, Plus, RefreshCw, X, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Pencil, Plus, RefreshCw, Trash2, X, XCircle } from "lucide-react";
 
 import { AccessDenied } from "@/components/ui/access-denied";
 import { Badge } from "@/components/ui/badge";
@@ -143,6 +143,7 @@ export default function ExpensesPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pendingMarkPaid, setPendingMarkPaid] = useState<ExpenseRecord | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ExpenseRecord | null>(null);
 
   const [rejectingExpense, setRejectingExpense] = useState<ExpenseRecord | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
@@ -360,6 +361,41 @@ export default function ExpensesPage() {
     }
   }
 
+  async function handleDelete(expense: ExpenseRecord) {
+    setSaving(true);
+    try {
+      const res = await fetch("/api/expenses", {
+        method: "DELETE",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: expense.id, type: expense.type }),
+      });
+      const json = await readResponseJson<{ success: boolean; message?: string }>(res, "action");
+      if (!res.ok || !json.success) {
+        throw new Error(json.message ?? "Failed to delete expense");
+      }
+      if (editingId === expense.id) {
+        setShowForm(false);
+        resetForm();
+      }
+      setPendingDelete(null);
+      pushToast({
+        title: "Expense Deleted",
+        body: `“${expense.title}” was deleted.`,
+        variant: "success",
+      });
+      await loadExpenses();
+    } catch (err) {
+      pushToast({
+        title: "Delete Failed",
+        body: toUserFacingActionError(err instanceof Error ? err : "Failed to delete expense"),
+        variant: "error",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleRejectSubmit(event: FormEvent) {
     event.preventDefault();
     if (!rejectingExpense) return;
@@ -440,8 +476,7 @@ export default function ExpensesPage() {
   const totalPages = Math.max(1, Math.ceil(tableRows.length / DEFAULT_PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
   const paginatedRows = useMemo(
-    () =>
-      tableRows.slice((currentPage - 1) * DEFAULT_PAGE_SIZE, currentPage * DEFAULT_PAGE_SIZE),
+    () => tableRows.slice((currentPage - 1) * DEFAULT_PAGE_SIZE, currentPage * DEFAULT_PAGE_SIZE),
     [tableRows, currentPage],
   );
 
@@ -473,8 +508,29 @@ export default function ExpensesPage() {
         render: (row) => {
           const expense = expenses.find((item) => item.id === row.id);
           if (!expense) return <span className="text-ex-muted">—</span>;
-          if (expense.status !== EXPENSE_STATUS.PENDING) {
-            return <span className="text-ex-muted text-xs">{expense.status}</span>;
+          if (expense.status === EXPENSE_STATUS.PAID) {
+            return (
+              <span className="text-ex-primary flex w-8 items-center justify-center text-sm font-medium">
+                -
+              </span>
+            );
+          }
+          if (expense.status === EXPENSE_STATUS.REJECTED) {
+            return (
+              <div className="flex flex-wrap items-center gap-2">
+                {/* <span className="text-ex-muted text-xs">{expense.status}</span> */}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
+                  disabled={saving}
+                  onClick={() => setPendingDelete(expense)}
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+              </div>
+            );
           }
           return (
             <div className="flex flex-wrap gap-2">
@@ -512,6 +568,17 @@ export default function ExpensesPage() {
               >
                 <XCircle className="size-4" />
                 Reject
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
+                disabled={saving}
+                onClick={() => setPendingDelete(expense)}
+              >
+                <Trash2 className="size-4" />
+                Delete
               </Button>
             </div>
           );
@@ -924,6 +991,32 @@ export default function ExpensesPage() {
           ) : null}
         </CardContent>
       </Card>
+
+      <ConfirmationDialog
+        open={Boolean(pendingDelete)}
+        title="Delete Expense?"
+        description={
+          pendingDelete ? (
+            <>
+              Permanently delete{" "}
+              <span className="text-ex-primary font-medium">“{pendingDelete.title}”</span> (
+              {formatInr(pendingDelete.amount)}, {pendingDelete.category})? This cannot be undone.
+            </>
+          ) : (
+            ""
+          )
+        }
+        confirmText="Delete"
+        busy={saving}
+        busyText="Deleting…"
+        icon={<Trash2 className="size-5 text-white" aria-hidden />}
+        onCancel={() => {
+          if (!saving) setPendingDelete(null);
+        }}
+        onConfirm={() => {
+          if (pendingDelete) void handleDelete(pendingDelete);
+        }}
+      />
 
       <ConfirmationDialog
         open={Boolean(pendingMarkPaid)}

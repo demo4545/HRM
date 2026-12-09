@@ -16,6 +16,7 @@ import {
   type LoginCredential,
   type SystemSpecsFormState,
 } from "@/lib/system-specs/types";
+import type { SpecsErrors } from "@/lib/system-specs/validation";
 
 type Props = {
   value: SystemSpecsFormState;
@@ -24,7 +25,16 @@ type Props = {
   saving?: boolean;
   submitLabel?: string;
   disabled?: boolean;
+  errors?: SpecsErrors;
 };
+
+function FieldError({ message }: { message?: string }) {
+  return message ? (
+    <p role="alert" className="mt-1 text-xs text-rose-600">
+      {message}
+    </p>
+  ) : null;
+}
 
 function updateDeviceItem(
   value: SystemSpecsFormState,
@@ -76,11 +86,20 @@ export function SystemSpecsForm({
   saving = false,
   submitLabel = "Save Specifications",
   disabled = false,
+  errors = {},
 }: Props) {
   const isLocked = disabled || saving;
 
   return (
-    <form onSubmit={onSubmit} className="space-y-6" aria-busy={saving}>
+    <form onSubmit={onSubmit} className="space-y-6" aria-busy={saving} noValidate>
+      {errors.form ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+        >
+          {errors.form}
+        </div>
+      ) : null}
       <fieldset disabled={isLocked} className="min-w-0 space-y-6 border-0 p-0">
         <div className="grid gap-5 sm:grid-cols-2">
           {DEVICE_FIELDS.map((device) => (
@@ -130,6 +149,7 @@ export function SystemSpecsForm({
                           )
                         }
                       />
+                      <FieldError message={errors[`${device.key}.${index}.name`]} />
                     </div>
                     <div className="space-y-1.5">
                       <Label htmlFor={`${device.key}-${index}-serial`}>Serial Number</Label>
@@ -148,6 +168,7 @@ export function SystemSpecsForm({
                           )
                         }
                       />
+                      <FieldError message={errors[`${device.key}.${index}.serialNumber`]} />
                     </div>
                   </div>
                 ))}
@@ -168,6 +189,7 @@ export function SystemSpecsForm({
                 placeholder="1"
                 onChange={(e) => onChange({ ...value, ramGb: e.target.value })}
               />
+              <FieldError message={errors.ramGb} />
               <p className="text-ex-muted text-xs">Total Installed RAM</p>
             </div>
           </div>
@@ -176,7 +198,12 @@ export function SystemSpecsForm({
         <div className="border-ex-border space-y-4 rounded-xl border p-4">
           <div className="flex items-center justify-between gap-2">
             <p className="text-ex-primary text-sm font-semibold">System Login Details</p>
-            <Button type="button" variant="outline" size="sm" onClick={() => onChange(addLoginItem(value))}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onChange(addLoginItem(value))}
+            >
               <Plus className="size-3.5" />
               Add
             </Button>
@@ -214,6 +241,7 @@ export function SystemSpecsForm({
                         onChange(updateLoginItem(value, index, "username", e.target.value))
                       }
                     />
+                    <FieldError message={errors[`logins.${index}.username`]} />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor={`login-${index}-password`}>Password</Label>
@@ -226,6 +254,7 @@ export function SystemSpecsForm({
                         onChange(updateLoginItem(value, index, "password", e.target.value))
                       }
                     />
+                    <FieldError message={errors[`logins.${index}.password`]} />
                   </div>
                 </div>
               </div>

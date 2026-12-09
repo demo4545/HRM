@@ -1,7 +1,12 @@
 @import "tailwindcss";
 
+/* Make every `dark:` utility follow the theme toggle (the `.dark` class set by
+   next-themes) instead of the OS-level prefers-color-scheme setting. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* Exhibyte HRM — professional people-ops palette */
 :root {
+  color-scheme: light; /* native controls: date pickers, scrollbars, selects */
   --ex-bg: #f6f7f9;
   --ex-surface: #eef0f3;
   --ex-surface-elevated: #ffffff;
@@ -61,6 +66,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --ex-bg: #0c1017;
   --ex-surface: #151b24;
   --ex-surface-elevated: #1c2430;

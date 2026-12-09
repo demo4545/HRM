@@ -6,6 +6,7 @@ import { toApiErrorMessage } from "@/lib/api/user-facing-error";
 import { formatGoogleApiClientMessage } from "@/lib/google/drive-auth";
 import {
   createExpense,
+  deleteExpense,
   listExpenses,
   markExpensePaid,
   rejectExpense,
@@ -206,6 +207,51 @@ export const PATCH = withActiveSession(async (req, user) => {
             message,
           )
         ? 400
+        : 500;
+    return NextResponse.json({ success: false, message }, { status });
+  }
+});
+
+export const DELETE = withActiveSession(async (req, user) => {
+  if (!canManageEmployees(user.role)) {
+    return NextResponse.json({ success: false, message: "Forbidden" }, { status: 403 });
+  }
+
+  try {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const id = String(body.id ?? "").trim();
+    const type = String(body.type ?? "")
+      .trim()
+      .toLowerCase();
+
+    if (!id || !isExpenseType(type)) {
+      return NextResponse.json(
+        { success: false, message: "id and type (default|recurring) are required" },
+        { status: 400 },
+      );
+    }
+
+    const deleted = await deleteExpense(id, type);
+    if (!deleted) {
+      return NextResponse.json(
+        { success: false, message: "Expense not found. It may already have been deleted." },
+        { status: 404 },
+      );
+    }
+
+    // Lightweight audit trail in the server log (who deleted what).
+    console.info(
+      `[expenses] DELETE by ${actorName(user)}: ${deleted.type}/${deleted.id} ` +
+        `"${deleted.title}" (${deleted.category}, ${deleted.amount}, ${deleted.month}/${deleted.year}, ${deleted.status})`,
+    );
+
+    return NextResponse.json({ success: true, expense: deleted });
+  } catch (error) {
+    const message = toApiErrorMessage(error, "Failed to delete expense");
+    const status = /cannot be deleted/i.test(message)
+      ? 409
+      : /not found/i.test(message)
+        ? 404
         : 500;
     return NextResponse.json({ success: false, message }, { status });
   }

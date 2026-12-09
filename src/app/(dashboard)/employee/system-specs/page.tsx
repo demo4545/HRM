@@ -28,6 +28,11 @@ import {
   type SystemSpecsFormState,
   type SystemSpecsRecord,
 } from "@/lib/system-specs/types";
+import {
+  hasSpecsErrors,
+  validateSystemSpecs,
+  type SpecsErrors,
+} from "@/lib/system-specs/validation";
 import type { Column } from "@/types/table";
 
 type EmployeeOption = {
@@ -130,6 +135,8 @@ export default function SystemSpecsPage() {
   const [editForm, setEditForm] = useState<SystemSpecsFormState>(emptySystemSpecsForm());
   const [hasOwnExisting, setHasOwnExisting] = useState(false);
   const [ownLoaded, setOwnLoaded] = useState(false);
+  const [ownErrors, setOwnErrors] = useState<SpecsErrors>({});
+  const [editErrors, setEditErrors] = useState<SpecsErrors>({});
 
   const loadTable = useCallback(async () => {
     if (!canManage) return;
@@ -243,6 +250,8 @@ export default function SystemSpecsPage() {
     setPanel("table");
     setEditing(null);
     setEditForm(emptySystemSpecsForm());
+    setEditErrors({});
+    setOwnErrors({});
     setError(null);
   };
 
@@ -281,8 +290,7 @@ export default function SystemSpecsPage() {
   const totalPages = Math.max(1, Math.ceil(tableRows.length / DEFAULT_PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
   const paginatedRows = useMemo(
-    () =>
-      tableRows.slice((currentPage - 1) * DEFAULT_PAGE_SIZE, currentPage * DEFAULT_PAGE_SIZE),
+    () => tableRows.slice((currentPage - 1) * DEFAULT_PAGE_SIZE, currentPage * DEFAULT_PAGE_SIZE),
     [tableRows, currentPage],
   );
 
@@ -369,6 +377,13 @@ export default function SystemSpecsPage() {
 
   const onSubmitOwn = async (event: FormEvent) => {
     event.preventDefault();
+    const found = validateSystemSpecs(ownForm);
+    if (hasSpecsErrors(found)) {
+      setOwnErrors(found);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    setOwnErrors({});
     setSaving(true);
     try {
       const res = await fetch("/api/system-specs", {
@@ -415,6 +430,13 @@ export default function SystemSpecsPage() {
   const onSubmitEdit = async (event: FormEvent) => {
     event.preventDefault();
     if (!editing) return;
+    const found = validateSystemSpecs(editForm);
+    if (hasSpecsErrors(found)) {
+      setEditErrors(found);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    setEditErrors({});
     const employeeName = editing.name;
     setSaving(true);
     setError(null);
@@ -493,7 +515,11 @@ export default function SystemSpecsPage() {
             ) : (
               <SystemSpecsForm
                 value={ownForm}
-                onChange={setOwnForm}
+                errors={ownErrors}
+                onChange={(next) => {
+                  setOwnForm(next);
+                  setOwnErrors({});
+                }}
                 onSubmit={onSubmitOwn}
                 saving={saving}
                 submitLabel={hasOwnExisting ? "Update Specifications" : "Save Specifications"}
@@ -553,7 +579,11 @@ export default function SystemSpecsPage() {
             ) : (
               <SystemSpecsForm
                 value={ownForm}
-                onChange={setOwnForm}
+                errors={ownErrors}
+                onChange={(next) => {
+                  setOwnForm(next);
+                  setOwnErrors({});
+                }}
                 onSubmit={onSubmitOwn}
                 saving={saving}
                 submitLabel={hasOwnExisting ? "Update Specifications" : "Save Specifications"}
@@ -580,7 +610,11 @@ export default function SystemSpecsPage() {
           <CardContent>
             <SystemSpecsForm
               value={editForm}
-              onChange={setEditForm}
+              errors={editErrors}
+              onChange={(next) => {
+                setEditForm(next);
+                setEditErrors({});
+              }}
               onSubmit={onSubmitEdit}
               saving={saving}
               submitLabel="Save Specifications"

@@ -25,11 +25,14 @@ import { MonthYearPicker } from "@/components/ui/month-year-picker";
 import { DEFAULT_PAGE_SIZE, Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { StatCard } from "@/components/ui/stat-card";
-import { IDEAL_WORKING_HOURS } from "@/lib/attendance/constants";
-import type { AttendanceHistoryRow, AttendancePeriod } from "@/lib/attendance/client";
+import {
+  ALL_EMPLOYEES_SHEET_ROW,
+  type AttendanceHistoryRow,
+  type AttendancePeriod,
+} from "@/lib/attendance/client";
 import { formatDuration, parseDurationToMs } from "@/lib/attendance/time";
 import type { Employee } from "@/types/employee";
-import type { SortOrder } from "@/types/table";
+import type { Column, SortOrder } from "@/types/table";
 import { cn } from "@/lib/utils";
 
 type StatusFilter = "all" | string;
@@ -201,10 +204,14 @@ export function AttendanceHistoryView({
 
   const filteredRows = useMemo(() => {
     let list = [...rows];
-    if (statusFilter !== "all") list = list.filter((r) => r.status === statusFilter);
+    if (statusFilter !== "all") {
+      list = list.filter((r) => r.status === statusFilter);
+    }
     list.sort((a, b) => {
-      const av = String((a as Record<string, string>)[sortBy] ?? "");
-      const bv = String((b as Record<string, string>)[sortBy] ?? "");
+      const recordA = a as unknown as Record<string, unknown>;
+      const recordB = b as unknown as Record<string, unknown>;
+      const av = String(recordA[sortBy] ?? "");
+      const bv = String(recordB[sortBy] ?? "");
       const cmp = av.localeCompare(bv);
       return sortOrder === "asc" ? cmp : -cmp;
     });
@@ -219,7 +226,10 @@ export function AttendanceHistoryView({
   );
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / DEFAULT_PAGE_SIZE));
 
-  const selectedEmployee = employees.find((e) => Number(e.sheetRow) === selectedSheetRow);
+  const isAllEmployees = isHr && selectedSheetRow === ALL_EMPLOYEES_SHEET_ROW;
+  const selectedEmployee = isAllEmployees
+    ? undefined
+    : employees.find((e) => Number(e.sheetRow) === selectedSheetRow);
 
   const statusFilters = useMemo(() => {
     const counts = new Map<string, number>();
@@ -269,6 +279,54 @@ export function AttendanceHistoryView({
     }
   }
 
+  const employeeColumn: Column<AttendanceHistoryRow> = {
+    key: "employeeName",
+    header: "Employee",
+    sortable: true,
+    className: "min-w-[160px] whitespace-normal",
+    render: (r) => (
+      <div className="min-w-0">
+        <p className="text-ex-primary font-medium">{r.employeeName || "—"}</p>
+        {r.employeeId ? <p className="text-ex-muted text-xs">{r.employeeId}</p> : null}
+      </div>
+    ),
+  };
+
+  const actionsColumn: Column<AttendanceHistoryRow> = {
+    key: "actions",
+    header: "Actions",
+    sortable: false,
+    sticky: "right",
+    render: (r) => (
+      <div className="flex flex-wrap gap-2">
+        {isHr && onOpenEditAttendance ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={savingHrAttendance}
+            onClick={() => onOpenEditAttendance(r)}
+          >
+            <Pencil className="size-3.5" />
+            Edit
+          </Button>
+        ) : null}
+        {onRequestOvertime && canRequestOvertime(r) ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={requestingOvertimeId === r.id}
+            onClick={() => onRequestOvertime(r)}
+          >
+            {requestingOvertimeId === r.id ? "Requesting..." : "Request OT Approval"}
+          </Button>
+        ) : null}
+        {!isHr && !(onRequestOvertime && canRequestOvertime(r)) ? (
+          <span className="text-ex-muted">—</span>
+        ) : null}
+      </div>
+    ),
+  };
+
   const tableEmpty =
     !loading && filteredRows.length === 0 && (rows.length === 0 || statusFilter !== "all");
 
@@ -290,9 +348,11 @@ export function AttendanceHistoryView({
               <div
                 className="border-ex-border bg-ex-elevated/90 flex max-w-[280px] items-center gap-2 rounded-lg border px-2.5 py-1.5"
                 title={
-                  selectedEmployee
-                    ? `Viewing attendance for ${selectedEmployee.name}${selectedEmployee.employeeId ? ` (${selectedEmployee.employeeId})` : ""}`
-                    : "Select an employee to view attendance"
+                  isAllEmployees
+                    ? "Viewing attendance for all employees"
+                    : selectedEmployee
+                      ? `Viewing attendance for ${selectedEmployee.name}${selectedEmployee.employeeId ? ` (${selectedEmployee.employeeId})` : ""}`
+                      : "Select an employee to view attendance"
                 }
               >
                 <span className="bg-ex-secondary/15 text-ex-secondary flex size-5 shrink-0 items-center justify-center rounded-full">
@@ -300,12 +360,14 @@ export function AttendanceHistoryView({
                 </span>
                 <div className="min-w-0">
                   <p className="text-ex-primary truncate text-sm font-medium">
-                    {selectedEmployee?.name?.trim() || "Select an employee"}
+                    {isAllEmployees
+                      ? "All Employees"
+                      : selectedEmployee?.name?.trim() || "Select an employee"}
                   </p>
                 </div>
               </div>
             ) : null}
-            {isHr ? (
+            {isHr && !isAllEmployees ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -322,7 +384,7 @@ export function AttendanceHistoryView({
                 Add Attendance
               </Button>
             ) : null}
-            {isHr ? (
+            {isHr && !isAllEmployees ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -350,9 +412,11 @@ export function AttendanceHistoryView({
               disabled={!canExport}
               onClick={onExport}
               title={
-                isHr && selectedEmployee
-                  ? `Export attendance CSV for ${selectedEmployee.name}`
-                  : "Export attendance CSV"
+                isAllEmployees
+                  ? "Export attendance CSV for all employees"
+                  : isHr && selectedEmployee
+                    ? `Export attendance CSV for ${selectedEmployee.name}`
+                    : "Export attendance CSV"
               }
             >
               <Download className="size-4" />
@@ -372,6 +436,7 @@ export function AttendanceHistoryView({
                   setPage(1);
                 }}
               >
+                <option value={ALL_EMPLOYEES_SHEET_ROW}>All Employees</option>
                 {employees.map((emp) => (
                   <option key={emp.sheetRow} value={emp.sheetRow}>
                     {emp.name}
@@ -399,14 +464,10 @@ export function AttendanceHistoryView({
         </div>
       </div>
 
-      {isHr && hrFormMode !== "closed" && onSaveHrAttendance ? (
+      {isHr && !isAllEmployees && hrFormMode !== "closed" && onSaveHrAttendance ? (
         <HrAttendanceForm
           key={`${hrFormMode}-${hrFormRow?.id ?? hrFormDate ?? "new"}`}
-          employeeLabel={
-            selectedEmployee
-              ? `${selectedEmployee.name}`
-              : undefined
-          }
+          employeeLabel={selectedEmployee ? `${selectedEmployee.name}` : undefined}
           initialDate={hrFormDate}
           initialRow={hrFormMode === "edit" ? hrFormRow : null}
           submitting={savingHrAttendance}
@@ -417,22 +478,14 @@ export function AttendanceHistoryView({
 
       {!loading && rows.length > 0 ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <StatCard label="Days Logged" value={String(summary.total)} hint="This Month" />
           <StatCard
-            label="Completed"
-            value={String(summary.completed)}
-            hint=""
+            label="Days Logged"
+            value={String(summary.total)}
+            hint={isAllEmployees ? "All Employees · This Month" : "This Month"}
           />
-          <StatCard
-            label="Approved Overtime"
-            value={summary.approvedOvertime}
-            hint=""
-          />
-          <StatCard
-            label="OT Approved Days"
-            value={String(summary.overtimeApproved)}
-            hint=""
-          />
+          <StatCard label="Completed" value={String(summary.completed)} hint="" />
+          <StatCard label="Approved Overtime" value={summary.approvedOvertime} hint="" />
+          <StatCard label="OT Approved Days" value={String(summary.overtimeApproved)} hint="" />
         </div>
       ) : null}
 
@@ -480,7 +533,7 @@ export function AttendanceHistoryView({
           className="rounded-2xl"
           emptyTitle="No Attendance Records"
           emptyAction={
-            isHr && rows.length === 0 ? (
+            isHr && !isAllEmployees && rows.length === 0 ? (
               <Button
                 variant="outline"
                 className="gap-2"
@@ -502,6 +555,7 @@ export function AttendanceHistoryView({
             ) : undefined
           }
           columns={[
+            ...(isAllEmployees ? [employeeColumn] : []),
             {
               key: "date",
               header: "Date",
@@ -581,40 +635,7 @@ export function AttendanceHistoryView({
                   <span className="text-ex-muted">—</span>
                 ),
             },
-            {
-              key: "actions",
-              header: "Actions",
-              sortable: false,
-              sticky: "right",
-              render: (r) => (
-                <div className="flex flex-wrap gap-2">
-                  {isHr && onOpenEditAttendance ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={savingHrAttendance}
-                      onClick={() => onOpenEditAttendance(r)}
-                    >
-                      <Pencil className="size-3.5" />
-                      Edit
-                    </Button>
-                  ) : null}
-                  {onRequestOvertime && canRequestOvertime(r) ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={requestingOvertimeId === r.id}
-                      onClick={() => onRequestOvertime(r)}
-                    >
-                      {requestingOvertimeId === r.id ? "Requesting..." : "Request OT Approval"}
-                    </Button>
-                  ) : null}
-                  {!isHr && !(onRequestOvertime && canRequestOvertime(r)) ? (
-                    <span className="text-ex-muted">—</span>
-                  ) : null}
-                </div>
-              ),
-            },
+            ...(isAllEmployees ? [] : [actionsColumn]),
           ]}
         />
 

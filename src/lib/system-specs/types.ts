@@ -180,7 +180,7 @@ export function emptySystemSpecsForm(): SystemSpecsFormState {
     keyboard: [{ ...EMPTY_DEVICE }],
     mouse: [{ ...EMPTY_DEVICE }],
     cpu: [{ ...EMPTY_DEVICE }],
-    ramGb: "1",
+    ramGb: "",
     logins: [{ ...EMPTY_LOGIN }],
     note: "",
   };
@@ -195,7 +195,7 @@ export function recordToFormState(record: SystemSpecsRecord | null): SystemSpecs
     keyboard: normalizeDeviceList(record.keyboard),
     mouse: normalizeDeviceList(record.mouse),
     cpu: normalizeDeviceList(record.cpu),
-    ramGb: record.ramGb?.trim() || "1",
+    ramGb: record.ramGb?.trim() || "",
     logins: normalizeLoginList(record.logins),
     note: record.note?.trim() || "",
   };

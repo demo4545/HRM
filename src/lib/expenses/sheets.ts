@@ -484,18 +484,36 @@ export async function rejectExpense(input: {
   return updated;
 }
 
-export async function deleteExpense(id: string, type: ExpenseType): Promise<boolean> {
+/**
+ * Permanently removes a pending or rejected expense.
+ * Paid expenses are kept: they are part of the payment history.
+ * Returns the deleted record, or null when it no longer exists.
+ */
+export async function deleteExpense(id: string, type: ExpenseType): Promise<ExpenseRecord | null> {
   const rows = await readRawRows(type);
   const index = rows.findIndex((row) => String(row[0] ?? "").trim() === id.trim());
-  if (index < 0) return false;
+  if (index < 0) return null;
 
   const existing = rowToRecord(rows[index] ?? [], type);
-  if (existing?.status === EXPENSE_STATUS.PAID) {
+  if (!existing) return null;
+  if (existing.status === EXPENSE_STATUS.PAID) {
     throw new Error("Paid expenses cannot be deleted");
   }
 
   const sheetId = await getSheetId(type);
   const sheetRow = index + 2;
+
+  // Rows shift when someone else deletes at the same time: re-check that this row
+  // still holds the expense we are about to remove before deleting it.
+  const check = await sheets.spreadsheets.values.get({
+    spreadsheetId,
+    range: `${sheetRange(type)}!A${sheetRow}`,
+  });
+  const idInRow = String(check.data.values?.[0]?.[0] ?? "").trim();
+  if (idInRow !== id.trim()) {
+    throw new Error("The expenses list changed while deleting. Please refresh and try again.");
+  }
+
   await sheets.spreadsheets.batchUpdate({
     spreadsheetId,
     requestBody: {
@@ -514,5 +532,5 @@ export async function deleteExpense(id: string, type: ExpenseType): Promise<bool
     },
   });
 
-  return true;
+  return existing;
 }

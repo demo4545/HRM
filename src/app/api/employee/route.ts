@@ -19,6 +19,7 @@ import {
   sheetTimestampsForCreate,
   withSheetRowUpdatedAt,
   validateEmployeeForm,
+  validateRequiredDocuments,
   firstEmployeeValidationMessage,
 } from "@/lib/employee";
 import {
@@ -31,6 +32,7 @@ import { canManageEmployees } from "@/lib/auth/server";
 import { prepareEmployeeCredentialsForSave } from "@/lib/auth/credentials-setup";
 import { redactPasswordFromRow, redactPasswordsFromSheetData } from "@/lib/auth/row-credentials";
 import { filesToUploadBuffers, parseEmployeeSubmit } from "@/lib/employee/server";
+import { workEmailUniquenessErrors } from "@/lib/employee/work-email";
 import { ensureSkillsInSkillsSheet } from "@/lib/employee/ensure-skills-in-sheet";
 import {
   findLatestActiveSalaryForEmployee,
@@ -45,6 +47,40 @@ import {
   readEmployeeSheetData,
   updateEmployeeRow,
 } from "@/lib/employees/repository";
+
+// Keep existing Drive links when an edit request does not include a replacement file.
+// Browser file inputs are intentionally empty on edit, so the submitted form may
+// contain blank document values even though documents already exist in the sheet.
+const EMPLOYEE_DOCUMENT_FORM_FIELDS = ["pancard", "aadharCard", "marksheet"] as const;
+
+function preserveExistingDocumentLinks(
+  headers: string[],
+  submittedRow: string[],
+  existingRow: string[] | undefined,
+  uploadedFiles: Record<string, unknown>,
+): string[] {
+  if (!existingRow) return submittedRow;
+
+  const nextRow = [...submittedRow];
+
+  for (const field of EMPLOYEE_DOCUMENT_FORM_FIELDS) {
+    // A newly selected file will replace this field after upload succeeds.
+    if (uploadedFiles[field]) continue;
+
+    const columnIndex = headers.findIndex((header) => headerToFormKey(header) === field);
+    if (columnIndex < 0) continue;
+
+    const submittedValue = String(nextRow[columnIndex] ?? "").trim();
+    const existingValue = String(existingRow[columnIndex] ?? "").trim();
+
+    // Empty form values must never erase a previously uploaded document.
+    if (!submittedValue && existingValue) {
+      nextRow[columnIndex] = existingRow[columnIndex] ?? "";
+    }
+  }
+
+  return nextRow;
+}
 
 /**
  * GET
@@ -209,7 +245,17 @@ export const POST = withActiveSession(async (req) => {
 
     const headers = await getEmployeeSheetHeaders();
     const form = sheetRowToForm(headers, values);
-    const validationErrors = validateEmployeeForm(form);
+    const validationErrors = {
+      ...validateEmployeeForm(form, {
+        requireBankDetails: true,
+        requireCredentials: true,
+        requireWorkEmail: true,
+      }),
+      ...validateRequiredDocuments(files),
+    };
+    if (!validationErrors.workEmail) {
+      Object.assign(validationErrors, await workEmailUniquenessErrors(form.workEmail));
+    }
     const validationMessage = firstEmployeeValidationMessage(validationErrors);
     if (validationMessage) {
       return Response.json(
@@ -344,6 +390,9 @@ export const PUT = withActiveSession(async (req, user) => {
       const headers = await getEmployeeSheetHeaders();
       const form = sheetRowToForm(headers, payload.values);
       const validationErrors = validateEmployeeForm(form);
+      if (!validationErrors.workEmail) {
+        Object.assign(validationErrors, await workEmailUniquenessErrors(form.workEmail, sheetRow));
+      }
       const validationMessage = firstEmployeeValidationMessage(validationErrors);
       if (validationMessage) {
         return NextResponse.json(
@@ -361,10 +410,19 @@ export const PUT = withActiveSession(async (req, user) => {
         existingRow = existing?.row;
       }
       const docColIndex = headers.findIndex((h) => headerToFormKey(h) === "documentsFolderId");
+      // Prefer the folder ID already stored on the employee row; do not rely on a
+      // client-submitted value when updating an existing employee.
       let documentsFolderId =
-        docColIndex >= 0 ? String(payload.values[docColIndex] ?? "").trim() : "";
+        docColIndex >= 0
+          ? String(existingRow?.[docColIndex] ?? payload.values[docColIndex] ?? "").trim()
+          : "";
 
-      let rowValues = payload.values;
+      let rowValues = preserveExistingDocumentLinks(
+        headers,
+        payload.values,
+        existingRow,
+        payload.files,
+      );
       if (!canManage && existingRow) {
         rowValues = preserveHrOnlyFieldsOnUpdate(headers, rowValues, existingRow);
       }
@@ -395,7 +453,7 @@ export const PUT = withActiveSession(async (req, user) => {
             );
           }
 
-          rowValues = mergeRowWithFormFields(headers, payload.values, {
+          rowValues = mergeRowWithFormFields(headers, rowValues, {
             documentsFolderId,
           });
         }
@@ -405,6 +463,8 @@ export const PUT = withActiveSession(async (req, user) => {
           await filesToUploadBuffers(payload.files),
         );
 
+        // Only returned links for newly uploaded files are merged, so documents
+        // that were not replaced retain their existing Drive references.
         rowValues = mergeRowWithFormFields(headers, rowValues, documentLinks);
       }
 
@@ -423,6 +483,12 @@ export const PUT = withActiveSession(async (req, user) => {
         const headers = await getEmployeeSheetHeaders();
         const form = sheetRowToForm(headers, values[0] as string[]);
         const validationErrors = validateEmployeeForm(form);
+        if (!validationErrors.workEmail) {
+          Object.assign(
+            validationErrors,
+            await workEmailUniquenessErrors(form.workEmail, sheetRow),
+          );
+        }
         const validationMessage = firstEmployeeValidationMessage(validationErrors);
         if (validationMessage) {
           return NextResponse.json(

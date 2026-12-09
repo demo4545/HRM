@@ -154,7 +154,6 @@ export default function LeaveDeskPage() {
 
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
-  const [birthdayLeaveDate, setBirthdayLeaveDate] = useState("");
 
   const [leaveType, setLeaveType] = useState("paid");
   const [duration, setDuration] = useState("full");
@@ -173,8 +172,8 @@ export default function LeaveDeskPage() {
     : (availableLeaveTypes[0]?.value ?? "unpaid");
 
   const isBirthdayLeave = resolvedLeaveType === "birthday";
-  const birthdayLeaveDateValue =
-    birthdayLeaveDate || (isBirthdayLeave ? (balances?.birthdayDateIso ?? "") : "");
+  // Birthday leave is fixed to the employee's actual birthday (from their profile).
+  const birthdayLeaveDateValue = isBirthdayLeave ? (balances?.birthdayDateIso ?? "") : "";
 
   const loadBalances = useCallback(async () => {
     if (!canApplyLeave) return;
@@ -188,9 +187,6 @@ export default function LeaveDeskPage() {
 
       if (data.success) {
         setBalances(data);
-        if (data.birthdayDateIso) {
-          setBirthdayLeaveDate((current) => current || data.birthdayDateIso || "");
-        }
       } else {
         pushToast({
           title: "Could not load leave balances",
@@ -240,6 +236,7 @@ export default function LeaveDeskPage() {
   }
 
   const minLeaveDate = formatIsoDate();
+  const birthdayPassed = Boolean(birthdayLeaveDateValue) && birthdayLeaveDateValue < minLeaveDate;
   const isHalfDay = duration === "half_am" || duration === "half_pm";
 
   const handleSingleDayChange = (checked: boolean) => {
@@ -295,8 +292,16 @@ export default function LeaveDeskPage() {
     if (isBirthdayLeave) {
       if (!birthdayLeaveDateValue) {
         pushToast({
-          title: "Birthday Date Required",
-          body: "Please select your birthday leave date.",
+          title: "Birthday Not Set",
+          body: "Your date of birth is not set on your profile. Please ask HR to add it.",
+          variant: "error",
+        });
+        return;
+      }
+      if (birthdayPassed) {
+        pushToast({
+          title: "Birthday Has Passed",
+          body: "Your birthday this year has already passed, so birthday leave can no longer be applied.",
           variant: "error",
         });
         return;
@@ -366,7 +371,6 @@ export default function LeaveDeskPage() {
 
       setFromDate("");
       setToDate("");
-      setBirthdayLeaveDate("");
       setReason("");
       setLeaveType("paid");
       setDuration("full");
@@ -457,15 +461,18 @@ export default function LeaveDeskPage() {
                   <Label>Birthday Date</Label>
                   <Input
                     type="date"
-                    min={minLeaveDate}
+                    min={birthdayLeaveDateValue || undefined}
+                    max={birthdayLeaveDateValue || undefined}
                     value={birthdayLeaveDateValue}
-                    onChange={(e) => setBirthdayLeaveDate(e.target.value)}
-                    disabled={formDisabled}
+                    readOnly
+                    disabled
                   />
                   <p className="text-ex-muted text-xs">
-                    {balances?.birthdayDateIso
-                      ? "Pre-filled from your employee profile. You can change it before submitting."
-                      : "Select your birthday leave date. No reason or duration is required."}
+                    {!birthdayLeaveDateValue
+                      ? "Your date of birth is not set on your profile. Please ask HR to add it."
+                      : birthdayPassed
+                        ? "Your birthday this year has already passed, so birthday leave can no longer be applied."
+                        : "Birthday leave is available only on your birthday, taken from your profile. It counts as 1 day."}
                   </p>
                 </div>
               </div>
@@ -547,7 +554,9 @@ export default function LeaveDeskPage() {
               <Button
                 className="ml-auto w-fit"
                 onClick={submitLeaveRequest}
-                disabled={formDisabled || (isBirthdayLeave && !birthdayLeaveDateValue)}
+                disabled={
+                  formDisabled || (isBirthdayLeave && (!birthdayLeaveDateValue || birthdayPassed))
+                }
               >
                 {formDisabled ? (submitting ? "Submitting…" : "Loading…") : "Submit For Approval"}
               </Button>

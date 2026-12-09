@@ -10,6 +10,7 @@ import { useNotificationsOptional } from "@/contexts/notifications-provider";
 import { PunchInStatusFlag } from "@/components/attendance/punch-in-status-flag";
 import { UnreadBadge } from "@/components/notifications/unread-badge";
 import { MobileDrawer } from "@/components/layout/app-sidebar";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { ROLES } from "@/app/consts/common";
 import { canManageCompanyBranding, roleCanPunchInOut } from "@/lib/auth/roles";
 import { resolveProfileImageSrc, sheetRowToForm } from "@/lib/employee";
@@ -169,6 +170,7 @@ export function AppHeader() {
         <MobileDrawer />
       </div>
       <div className="ml-auto flex items-center gap-2">
+        <ThemeToggle />
         <Link
           href="/notifications"
           className="border-ex-border bg-ex-elevated text-ex-primary hover:bg-ex-surface relative inline-flex h-10 w-10 items-center justify-center rounded-lg border shadow-sm transition"

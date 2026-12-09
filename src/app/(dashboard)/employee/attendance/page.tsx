@@ -8,6 +8,8 @@ import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { useAuth } from "@/contexts/auth-provider";
 import { useNotifications } from "@/contexts/notifications-provider";
 import {
+  ALL_EMPLOYEES_SHEET_ROW,
+  fetchAllAttendanceHistory,
   fetchAttendanceHistory,
   importAttendanceCsv,
   saveHrAttendance,
@@ -42,9 +44,12 @@ function exportCsv(
     employeeId?: string;
     month?: number | null;
     year?: number | null;
+    allEmployees?: boolean;
   },
 ) {
+  const allEmployees = Boolean(options?.allEmployees);
   const headers = [
+    ...(allEmployees ? ["Employee", "Employee ID"] : []),
     "Date",
     "Work Mode",
     "Punch In",
@@ -60,6 +65,7 @@ function exportCsv(
     headers.join(","),
     ...rows.map((r) =>
       [
+        ...(allEmployees ? [r.employeeName ?? "", r.employeeId ?? ""] : []),
         r.date,
         r.workMode ?? "",
         r.punchIn,
@@ -79,7 +85,11 @@ function exportCsv(
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  const employeePart = options?.employeeName ? safeFilePart(options.employeeName) : "employee";
+  const employeePart = allEmployees
+    ? "all-employees"
+    : options?.employeeName
+      ? safeFilePart(options.employeeName)
+      : "employee";
   const employeeIdPart = options?.employeeId ? safeFilePart(options.employeeId) : "";
   const monthPart =
     options?.year != null && options?.month != null
@@ -89,6 +99,19 @@ function exportCsv(
   a.download = `${parts.join("-")}.csv`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+async function fetchRows(
+  year: number,
+  month: number,
+  target: { all: boolean; sheetRow: number | null },
+): Promise<{ rows: AttendanceHistoryRow[]; skippedEmployees: number }> {
+  if (target.all) return fetchAllAttendanceHistory(year, month);
+  if (target.sheetRow == null) return { rows: [], skippedEmployees: 0 };
+  return {
+    rows: await fetchAttendanceHistory(year, month, target.sheetRow),
+    skippedEmployees: 0,
+  };
 }
 
 export default function AttendanceHistoryPage() {
@@ -114,9 +137,12 @@ export default function AttendanceHistoryPage() {
   const [hrFormRow, setHrFormRow] = useState<AttendanceHistoryRow | null>(null);
   const [savingHrAttendance, setSavingHrAttendance] = useState(false);
 
-  const targetSheetRow = isHr
-    ? (selectedSheetRow ?? user?.sheetRow ?? null)
-    : (user?.sheetRow ?? null);
+  const isAllEmployees = isHr && selectedSheetRow === ALL_EMPLOYEES_SHEET_ROW;
+  const targetSheetRow = isAllEmployees
+    ? null
+    : isHr
+      ? (selectedSheetRow ?? user?.sheetRow ?? null)
+      : (user?.sheetRow ?? null);
 
   useEffect(() => {
     if (!isHr) return;
@@ -135,6 +161,7 @@ export default function AttendanceHistoryPage() {
         );
         setEmployees(list);
         setSelectedSheetRow((prev) => {
+          if (prev === ALL_EMPLOYEES_SHEET_ROW) return prev;
           if (prev != null && list.some((row) => Number(row.sheetRow) === prev)) return prev;
           const first = list[0];
           return first ? Number(first.sheetRow) : null;
@@ -144,11 +171,11 @@ export default function AttendanceHistoryPage() {
   }, [isHr]);
 
   const loadHistory = useCallback(async () => {
-    if (year == null || month == null || targetSheetRow == null) return;
+    if (year == null || month == null || (!isAllEmployees && targetSheetRow == null)) return;
     setLoading(true);
     try {
-      const data = await fetchAttendanceHistory(year, month, targetSheetRow);
-      setRows(data);
+      const data = await fetchRows(year, month, { all: isAllEmployees, sheetRow: targetSheetRow });
+      setRows(data.rows);
     } catch (err) {
       pushToast({
         title: "Couldn’t load attendance",
@@ -158,18 +185,28 @@ export default function AttendanceHistoryPage() {
     } finally {
       setLoading(false);
     }
-  }, [year, month, targetSheetRow, pushToast]);
+  }, [year, month, targetSheetRow, isAllEmployees, pushToast]);
 
   useEffect(() => {
-    if (year == null || month == null || targetSheetRow == null) return;
+    if (year == null || month == null || (!isAllEmployees && targetSheetRow == null)) return;
 
     let cancelled = false;
     void (async () => {
       setLoading(true);
       try {
-        const data = await fetchAttendanceHistory(year, month, targetSheetRow);
+        const data = await fetchRows(year, month, {
+          all: isAllEmployees,
+          sheetRow: targetSheetRow,
+        });
         if (!cancelled) {
-          setRows(data);
+          setRows(data.rows);
+          if (data.skippedEmployees > 0) {
+            pushToast({
+              title: "Some employees were skipped",
+              body: `Attendance couldn’t be loaded for ${data.skippedEmployees} employee${data.skippedEmployees === 1 ? "" : "s"}.`,
+              variant: "error",
+            });
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -188,7 +225,7 @@ export default function AttendanceHistoryPage() {
     return () => {
       cancelled = true;
     };
-  }, [year, month, targetSheetRow, pushToast]);
+  }, [year, month, targetSheetRow, isAllEmployees, pushToast]);
 
   const sortedRows = useMemo(() => [...rows].sort((a, b) => b.date.localeCompare(a.date)), [rows]);
   const selectedEmployee = useMemo(
@@ -351,6 +388,7 @@ export default function AttendanceHistoryPage() {
             employeeId: selectedEmployee?.employeeId,
             month,
             year,
+            allEmployees: isAllEmployees,
           })
         }
         canExport={rows.length > 0}

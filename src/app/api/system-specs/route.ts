@@ -12,6 +12,7 @@ import {
 } from "@/lib/system-specs/repository";
 import type { DeviceSpec, LoginCredential, SystemSpecsInput } from "@/lib/system-specs/types";
 import { normalizeDeviceList, normalizeLoginList } from "@/lib/system-specs/types";
+import { hasSpecsErrors, validateSystemSpecs } from "@/lib/system-specs/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +26,9 @@ function parseLoginList(value: unknown): LoginCredential[] | undefined {
   return normalizeLoginList(value);
 }
 
-function parseBodyFields(body: Record<string, unknown>): Omit<SystemSpecsInput, "employeeSheetRow"> {
+function parseBodyFields(
+  body: Record<string, unknown>,
+): Omit<SystemSpecsInput, "employeeSheetRow"> {
   return {
     employeeId: body.employeeId != null ? String(body.employeeId).trim() : undefined,
     employeeName: body.employeeName != null ? String(body.employeeName).trim() : undefined,
@@ -146,6 +149,18 @@ export const PUT = withActiveSession(async (req, user) => {
           { status: 400 },
         );
       }
+    }
+
+    const validationErrors = validateSystemSpecs(fields);
+    if (hasSpecsErrors(validationErrors)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: validationErrors.form ?? "Please fix the highlighted fields and try again.",
+          errors: validationErrors,
+        },
+        { status: 400 },
+      );
     }
 
     const specs = await upsertSystemSpecs(

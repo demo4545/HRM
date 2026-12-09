@@ -157,6 +157,19 @@ export async function resolveAttendanceEmployeeForTarget(
   return buildAttendanceEmployeeContext(record, { createIfMissing: true });
 }
 
+/**
+ * Attendance context for an already-loaded employee record (read-only: never creates
+ * spreadsheets). Used by HR "All Employees" views to avoid re-reading each record.
+ */
+export async function resolveAttendanceEmployeeForRecord(
+  record: EmployeeRowRecord,
+): Promise<AttendanceEmployeeContext | null> {
+  return buildAttendanceEmployeeContext(record, {
+    createIfMissing: false,
+    requireSpreadsheet: false,
+  });
+}
+
 export async function resolveAttendanceEmployeeBySheetRow(
   sheetRow: number,
 ): Promise<AttendanceEmployeeContext | null> {
