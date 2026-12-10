@@ -12,4 +12,7 @@ export const EMPLOYEE_LIST_PUBLIC_FIELDS = [
 /** Never exposed or writable by employees in the app (HR / super admin only). */
 export const EMPLOYEE_HR_ONLY_FIELDS = [
   "salary",
+  "archived",
+  "archivedAt",
+  "archivedBy",
 ] as const satisfies readonly (keyof EmployeeFormState)[];

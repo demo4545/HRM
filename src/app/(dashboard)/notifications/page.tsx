@@ -64,6 +64,8 @@ function formatRelativeTime(value: string): string {
 }
 
 function typeBadgeVariant(type: string): "default" | "success" | "warning" | "danger" | "accent" {
+  if (type === "leave_cancellation_requested") return "warning";
+  if (type === "leave_cancelled") return "default";
   if (type.includes("approved")) return "success";
   if (type.includes("rejected")) return "danger";
   if (type.includes("submitted")) return "warning";
@@ -83,6 +85,9 @@ function typeLabel(type: string): string {
     leave_approved: "Approved",
     leave_rejected: "Rejected",
     leave_upcoming: "Upcoming Leave",
+    leave_cancellation_requested: "Cancellation Request",
+    leave_cancelled: "Leave Cancelled",
+    leave_cancellation_rejected: "Cancellation Declined",
     employee_birthday: "Birthday",
     employee_increment_upcoming: "Increment Reminder",
     announcement: "Announcement",

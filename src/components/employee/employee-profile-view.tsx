@@ -23,6 +23,7 @@ import {
   hidesEmploymentFields,
   maskAadhar,
   maskPan,
+  isEmployeeArchived,
   isEmployeeStatusActive,
   resolveProfileImageSrc,
   formatEmployeePositionLabel,
@@ -348,6 +349,12 @@ export function EmployeeProfileView({
             {isInactive ? (
               <>
                 <ReadOnlyField label="Last Working Day" value={formatDate(form.lastWorkingDay)} />
+                {isEmployeeArchived(form.archived) ? (
+                  <>
+                    <ReadOnlyField label="Archived On" value={formatDate(form.archivedAt)} />
+                    <ReadOnlyField label="Archived By" value={form.archivedBy || "—"} />
+                  </>
+                ) : null}
                 <div className="space-y-2 sm:col-span-2">
                   <Label>Offboard Reason</Label>
                   <Textarea

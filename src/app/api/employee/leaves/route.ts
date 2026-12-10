@@ -388,16 +388,23 @@ export const GET = withActiveSession(async (_req, user) => {
     const rows = await readLeaveBucketRows(leaveRef);
     const usage = countLeaveBucketUsage(rows);
     const policyBalances = getLeavePolicyBalances(rows);
-    const unpaidLeaves = groupLeaveBucketEntriesForDisplay(listLeaveBucketEntries(rows, "unpaid"));
+    const allApplications = await listLeaveApplications({
+      employeeId: employee!.employeeId,
+      employeeName: employee!.employeeName,
+      attendanceSpreadsheetId: employee!.attendanceSpreadsheetId,
+    });
     const applications = groupLeaveApplicationsForDisplay(
-      (
-        await listLeaveApplications({
-          employeeId: employee!.employeeId,
-          employeeName: employee!.employeeName,
-          attendanceSpreadsheetId: employee!.attendanceSpreadsheetId,
-        })
-      ).filter((application) => application.leaveType !== "unpaid"),
+      allApplications.filter((application) => application.leaveType !== "unpaid"),
     );
+    // Unpaid leave history: applications carry row references (so they can be cancelled);
+    // legacy entries without a status are kept read-only.
+    const unpaidApplications = groupLeaveApplicationsForDisplay(
+      allApplications.filter((application) => application.leaveType === "unpaid"),
+    );
+    const legacyUnpaidLeaves = groupLeaveBucketEntriesForDisplay(
+      listLeaveBucketEntries(rows, "unpaid").filter((entry) => !entry.status.trim()),
+    );
+    const unpaidLeaves = [...unpaidApplications, ...legacyUnpaidLeaves];
 
     return NextResponse.json({
       success: true,

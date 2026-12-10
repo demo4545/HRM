@@ -1591,6 +1591,33 @@ export async function upsertApprovedLeaveAttendance(params: {
   await updateAttendanceRow(targetSpreadsheetId, sheetTitle, targetRow, rowValues);
 }
 
+/**
+ * Undo `upsertApprovedLeaveAttendance` after an approved leave is cancelled.
+ * Only blanks a day that is still marked "On Leave" with no punch-in, so real
+ * attendance is never erased.
+ */
+export async function clearApprovedLeaveAttendance(params: {
+  spreadsheetId: string;
+  dateIso: string;
+}): Promise<void> {
+  const dateIso = normalizeSheetDate(params.dateIso);
+  if (!dateIso) return;
+
+  const baseDate = new Date(`${dateIso}T12:00:00`);
+  const targetSpreadsheetId = await resolveSpreadsheetForDate(params.spreadsheetId, baseDate);
+  const sheetTitle = await ensureMonthlySheet(targetSpreadsheetId, baseDate);
+  const rows = await readMonthlyRows(targetSpreadsheetId, sheetTitle);
+  const found = findTodayRow(rows, dateIso);
+  if (!found) return;
+
+  const status = (found.row[ATTENDANCE_COL.status] ?? "").trim();
+  const punchIn = (found.row[ATTENDANCE_COL.punchIn] ?? "").trim();
+  if (status !== WORKING_STATUS.ON_LEAVE || punchIn) return;
+
+  const blank = new Array<string>(ATTENDANCE_HEADERS.length).fill("");
+  await updateAttendanceRow(targetSpreadsheetId, sheetTitle, found.sheetRow, blank);
+}
+
 /** HR manual create/update of punch and break times for a specific date. */
 export async function upsertManualAttendanceRecord(params: {
   spreadsheetId: string;

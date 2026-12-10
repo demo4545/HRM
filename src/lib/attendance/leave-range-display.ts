@@ -72,10 +72,15 @@ function recordDays(record: LeaveRangeGroupable): number {
   });
 }
 
+function recordRowIndex(record: unknown): number | null {
+  const value = (record as { rowIndex?: unknown }).rowIndex;
+  return typeof value === "number" && Number.isInteger(value) ? value : null;
+}
+
 function groupLeaveRecordsIntoRanges<T extends LeaveRangeGroupable & { id?: string }>(
   records: T[],
   groupBy: (record: T) => string,
-): Array<T & { date: string; days: number }> {
+): Array<T & { date: string; days: number; rowIndexes?: number[] }> {
   if (records.length === 0) return [];
 
   const buckets = new Map<string, T[]>();
@@ -87,7 +92,7 @@ function groupLeaveRecordsIntoRanges<T extends LeaveRangeGroupable & { id?: stri
     buckets.set(key, list);
   }
 
-  const grouped: Array<T & { date: string; days: number }> = [];
+  const grouped: Array<T & { date: string; days: number; rowIndexes?: number[] }> = [];
 
   for (const bucket of buckets.values()) {
     const sorted = [...bucket].sort((left, right) => {
@@ -99,6 +104,9 @@ function groupLeaveRecordsIntoRanges<T extends LeaveRangeGroupable & { id?: stri
     let rangeStart = sorted[0];
     let rangeEnd = sorted[0];
     let rangeDays = recordDays(rangeStart);
+    let rangeRowIndexes: number[] = [];
+    const startRow = recordRowIndex(rangeStart);
+    if (startRow != null) rangeRowIndexes.push(startRow);
 
     const flushRange = () => {
       const startDate = parseLeaveDisplayDate(rangeStart.date);
@@ -115,6 +123,8 @@ function groupLeaveRecordsIntoRanges<T extends LeaveRangeGroupable & { id?: stri
         ...(uniqueId ? { id: uniqueId } : {}),
         date,
         days: rangeDays,
+        // Every leave-bucket row merged into this display range (used by cancel/withdraw).
+        ...(rangeRowIndexes.length > 0 ? { rowIndexes: [...rangeRowIndexes] } : {}),
       });
     };
 
@@ -126,6 +136,8 @@ function groupLeaveRecordsIntoRanges<T extends LeaveRangeGroupable & { id?: stri
       if (previousDate && currentDate && isConsecutiveCalendarDay(previousDate, currentDate)) {
         rangeEnd = current;
         rangeDays += recordDays(current);
+        const currentRow = recordRowIndex(current);
+        if (currentRow != null) rangeRowIndexes.push(currentRow);
         continue;
       }
 
@@ -133,6 +145,9 @@ function groupLeaveRecordsIntoRanges<T extends LeaveRangeGroupable & { id?: stri
       rangeStart = current;
       rangeEnd = current;
       rangeDays = recordDays(current);
+      rangeRowIndexes = [];
+      const nextRow = recordRowIndex(current);
+      if (nextRow != null) rangeRowIndexes.push(nextRow);
     }
 
     flushRange();

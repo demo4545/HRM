@@ -1,6 +1,6 @@
 import { getAttendanceSpreadsheetIdFromRow } from "@/lib/attendance/employee";
 import { listLeaveApplications, type LeaveApplication } from "@/lib/attendance/leave-approvals";
-import { LEAVE_STATUS } from "@/lib/attendance/leave-status";
+import { isApprovedLeaveStatus } from "@/lib/attendance/leave-status";
 import { roleCanPunchInOut } from "@/lib/attendance/absence-gate";
 import {
   WORKING_STATUS,
@@ -127,9 +127,7 @@ function leavesForDate(applications: LeaveApplication[], dateIso: string): Leave
 }
 
 function hasAcceptedLeave(leaves: LeaveApplication[]): boolean {
-  return leaves.some(
-    (leave) => leave.status.trim().toLowerCase() === LEAVE_STATUS.ACCEPTED.toLowerCase(),
-  );
+  return leaves.some((leave) => isApprovedLeaveStatus(leave.status));
 }
 
 async function loadUnapprovedAbsenceEmployees(

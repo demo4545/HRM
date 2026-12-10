@@ -11,6 +11,8 @@ const LEAVE_BUCKET_SHEET_ID_TTL_MS = 5 * 60 * 1000;
 const APPLIED_LEAVE_BG = { red: 0.92, green: 0.92, blue: 0.92 };
 const ACCEPTED_LEAVE_BG = { red: 0.85, green: 0.95, blue: 0.85 };
 const REJECTED_LEAVE_BG = { red: 0.98, green: 0.88, blue: 0.88 };
+const CANCELLATION_REQUESTED_LEAVE_BG = { red: 1, green: 0.93, blue: 0.8 };
+const CANCELLED_LEAVE_BG = { red: 0.8, green: 0.8, blue: 0.8 };
 
 const leaveBucketSheetIdCache = new Map<string, { sheetId: number | null; loadedAt: number }>();
 
@@ -55,6 +57,10 @@ function backgroundForStatus(status: string) {
   if (normalized === LEAVE_STATUS.APPLIED.toLowerCase()) return APPLIED_LEAVE_BG;
   if (normalized === LEAVE_STATUS.ACCEPTED.toLowerCase()) return ACCEPTED_LEAVE_BG;
   if (normalized === LEAVE_STATUS.REJECTED.toLowerCase()) return REJECTED_LEAVE_BG;
+  if (normalized === LEAVE_STATUS.CANCELLATION_REQUESTED.toLowerCase()) {
+    return CANCELLATION_REQUESTED_LEAVE_BG;
+  }
+  if (normalized === LEAVE_STATUS.CANCELLED.toLowerCase()) return CANCELLED_LEAVE_BG;
   return null;
 }
 

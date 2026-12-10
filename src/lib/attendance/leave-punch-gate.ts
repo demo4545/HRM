@@ -1,6 +1,6 @@
 import { listLeaveApplications, type LeaveApplication } from "@/lib/attendance/leave-approvals";
 import { leaveDaysFromDurationLabel } from "@/lib/attendance/leave-display";
-import { LEAVE_STATUS } from "@/lib/attendance/leave-status";
+import { isApprovedLeaveStatus, LEAVE_STATUS } from "@/lib/attendance/leave-status";
 import { formatIsoDate, getAppZonedParts } from "@/lib/attendance/time";
 import { leaveDateToIso } from "@/lib/payroll/leave-attendance";
 
@@ -75,7 +75,7 @@ export function isWithinLeavePunchBlockWindow(
 
 function leavesCoveringDate(applications: LeaveApplication[], dateIso: string): LeaveApplication[] {
   return applications.filter((application) => {
-    if (application.status.trim().toLowerCase() !== LEAVE_STATUS.ACCEPTED.toLowerCase()) {
+    if (!isApprovedLeaveStatus(application.status)) {
       return false;
     }
     return leaveDateToIso(application.date) === dateIso;

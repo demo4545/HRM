@@ -18,6 +18,7 @@ export {
   sheetRowToForm,
   normalizeStatus,
   isEmployeeStatusActive,
+  isEmployeeArchived,
 } from "./form";
 
 export { collectSkillsFromEmployeeSheet } from "./skills";

@@ -1,5 +1,5 @@
 import { ROLES, STATUS } from "@/app/consts/common";
-import { isEmployeeStatusActive } from "./form";
+import { isEmployeeArchived, isEmployeeStatusActive } from "./form";
 import { getSheetHeaders } from "./headers";
 import { EMPLOYEE_SEARCH_KEYS } from "./search";
 import { headerToKey, type SortOrder } from "./sort";
@@ -73,6 +73,25 @@ export function filterIndexedRowsActiveOnly(
   if (statusColIndex === -1) return rows;
 
   return rows.filter((row) => isEmployeeStatusActive(String(row.values[statusColIndex] ?? "")));
+}
+
+export type ArchivedFilter = "exclude" | "only" | "include";
+
+/** Keep or drop archived employees (archived = inactive + Archived column set). */
+export function filterIndexedRowsByArchived(
+  headers: string[],
+  rows: IndexedSheetRow[],
+  mode: ArchivedFilter,
+): IndexedSheetRow[] {
+  if (mode === "include") return rows;
+
+  const archivedColIndex = headers.map(headerToKey).indexOf("archived");
+  if (archivedColIndex === -1) return mode === "only" ? [] : rows;
+
+  return rows.filter((row) => {
+    const archived = isEmployeeArchived(String(row.values[archivedColIndex] ?? ""));
+    return mode === "only" ? archived : !archived;
+  });
 }
 
 export function isIndexedRowInactive(headers: string[], row: IndexedSheetRow): boolean {
@@ -172,6 +191,8 @@ export function processEmployeeSheet(params: {
   excludeInactive?: boolean;
   /** When true, Super Admin accounts are omitted from the directory list. */
   excludeSuperAdmin?: boolean;
+  /** Archived employees: hidden by default; "only" shows just the archive. */
+  archived?: ArchivedFilter;
 }): {
   data: string[][];
   sheetRows: number[];
@@ -188,6 +209,7 @@ export function processEmployeeSheet(params: {
     pageSize = DEFAULT_PAGE_SIZE,
     excludeInactive = false,
     excludeSuperAdmin = false,
+    archived = "exclude",
   } = params;
 
   const { headers, rows: indexedRows } = indexSheetBody(data, sheetRowNumbers);
@@ -195,6 +217,7 @@ export function processEmployeeSheet(params: {
   if (excludeSuperAdmin) {
     rows = filterIndexedRowsExcludeSuperAdmin(headers, rows);
   }
+  rows = filterIndexedRowsByArchived(headers, rows, archived);
   rows = filterIndexedRows(headers, rows, search);
   if (excludeInactive) {
     rows = filterIndexedRowsActiveOnly(headers, rows);

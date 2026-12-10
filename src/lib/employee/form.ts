@@ -35,6 +35,9 @@ export const initialEmployeeForm = {
   projects: "",
   lastWorkingDay: "",
   offboardReason: "",
+  archived: "",
+  archivedAt: "",
+  archivedBy: "",
   createdAt: "",
   updatedAt: "",
 };
@@ -149,6 +152,11 @@ const SHEET_KEY_TO_FORM: Record<string, keyof EmployeeFormState> = {
   documents_folder_id: "documentsFolderId",
   attendance_spreadsheet_id: "attendanceSpreadsheetId",
   attendance_sheet_id: "attendanceSpreadsheetId",
+  archived: "archived",
+  archived_at: "archivedAt",
+  archivedat: "archivedAt",
+  archived_by: "archivedBy",
+  archivedby: "archivedBy",
   last_working_day: "lastWorkingDay",
   lastworkingday: "lastWorkingDay",
   last_working_date: "lastWorkingDay",
@@ -193,6 +201,9 @@ export const REQUIRED_EMPLOYEE_FORM_HEADERS: ReadonlyArray<{
   { formKey: "bankAccountNumber", header: "Bank Account Number" },
   { formKey: "ifscCode", header: "IFSC Code" },
   { formKey: "workEmail", header: "Work Email" },
+  { formKey: "archived", header: "Archived" },
+  { formKey: "archivedAt", header: "Archived At" },
+  { formKey: "archivedBy", header: "Archived By" },
 ];
 
 export function ensureRequiredEmployeeFormHeaders(headers: string[]): string[] {
@@ -258,6 +269,9 @@ export function sheetRowToForm(headers: string[], row: string[]): EmployeeFormSt
     contactNumber: "",
     lastWorkingDay: "",
     offboardReason: "",
+    archived: "",
+    archivedAt: "",
+    archivedBy: "",
     createdAt: "",
     updatedAt: "",
     status: STATUS.ACTIVE,
@@ -320,6 +334,12 @@ export function normalizeStatus(value: string): string {
 }
 
 /** Only explicit Active allows sign-in and app access. */
+/** True when the Archived cell marks the employee as archived. */
+export function isEmployeeArchived(value: string): boolean {
+  const v = value.trim().toLowerCase();
+  return v === "yes" || v === "true" || v === "archived";
+}
+
 export function isEmployeeStatusActive(value: string): boolean {
   const v = value.trim().toLowerCase();
   return v === STATUS.ACTIVE.toLowerCase() || v === "active";

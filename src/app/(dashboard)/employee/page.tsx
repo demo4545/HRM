@@ -4,14 +4,16 @@ import { readResponseJson } from "@/lib/api/read-response-json";
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { Eye, Pencil, RefreshCw, Search, User } from "lucide-react";
+import { Archive, ArchiveRestore, Eye, Pencil, RefreshCw, Search, User } from "lucide-react";
 
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTable } from "@/components/ui/data-table";
 import { Pagination } from "@/components/ui/pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { useAuth } from "@/contexts/auth-provider";
+import { useNotifications } from "@/contexts/notifications-provider";
 import {
   DEFAULT_PAGE_SIZE,
   formatEmployeePositionLabel,
@@ -38,7 +40,18 @@ const emptyPagination: SheetPagination = {
 
 const LIST_FIELD_KEYS = EMPLOYEE_LIST_COLUMNS.map((column) => column.key);
 
-function buildListColumns(canManage: boolean): Column<EmployeeRow>[] {
+/** Status-filter value that lists archived (inactive + archived) employees. */
+const ARCHIVED_FILTER = "Archived";
+
+type ArchiveAction = "archive" | "restore";
+
+type ListActions = {
+  viewingArchived: boolean;
+  onArchive: (row: EmployeeRow) => void;
+  onRestore: (row: EmployeeRow) => void;
+};
+
+function buildListColumns(canManage: boolean, actions: ListActions): Column<EmployeeRow>[] {
   const tableColumns: Column<EmployeeRow>[] = EMPLOYEE_LIST_COLUMNS.map(
     ({ key, header, sortable }) => ({
       key,
@@ -70,9 +83,14 @@ function buildListColumns(canManage: boolean): Column<EmployeeRow>[] {
         },
       }),
       ...(key === "status" && {
-        render: (row: EmployeeRow) => (
-          <Badge variant={row.status === STATUS.ACTIVE ? "success" : "danger"}>{row.status}</Badge>
-        ),
+        render: (row: EmployeeRow) =>
+          actions.viewingArchived ? (
+            <Badge variant="default">Archived</Badge>
+          ) : (
+            <Badge variant={row.status === STATUS.ACTIVE ? "success" : "danger"}>
+              {row.status}
+            </Badge>
+          ),
       }),
       ...(key === "role" && {
         render: (row: EmployeeRow) => <span>{formatEmployeeRoleLabel(row.role)}</span>,
@@ -110,12 +128,32 @@ function buildListColumns(canManage: boolean): Column<EmployeeRow>[] {
               View
             </Button>
           </Link>
-          <Link href={`/employee/${row.id}/edit`}>
-            <Button variant="ghost" size="sm" type="button">
-              <Pencil className="size-3.5" />
-              Edit
+          {actions.viewingArchived ? (
+            <Button variant="ghost" size="sm" type="button" onClick={() => actions.onRestore(row)}>
+              <ArchiveRestore className="size-3.5" />
+              Restore
             </Button>
-          </Link>
+          ) : (
+            <>
+              <Link href={`/employee/${row.id}/edit`}>
+                <Button variant="ghost" size="sm" type="button">
+                  <Pencil className="size-3.5" />
+                  Edit
+                </Button>
+              </Link>
+              {row.status === STATUS.INACTIVE ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  onClick={() => actions.onArchive(row)}
+                >
+                  <Archive className="size-3.5" />
+                  Archive
+                </Button>
+              ) : null}
+            </>
+          )}
         </div>
       ),
     },
@@ -124,6 +162,7 @@ function buildListColumns(canManage: boolean): Column<EmployeeRow>[] {
 
 export default function EmployeeDirectoryPage() {
   const { user } = useAuth();
+  const { pushToast } = useNotifications();
 
   const [rows, setRows] = useState<EmployeeRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -139,7 +178,62 @@ export default function EmployeeDirectoryPage() {
 
   const canManage = user?.role === ROLES.HR_MANAGER || user?.role === ROLES.SUPER_ADMIN;
   const effectiveStatusFilter = !canManage && statusFilter === STATUS.INACTIVE ? "" : statusFilter;
-  const columns = useMemo(() => buildListColumns(canManage), [canManage]);
+  const viewingArchived = canManage && statusFilter === ARCHIVED_FILTER;
+
+  const [archiveTarget, setArchiveTarget] = useState<{
+    row: EmployeeRow;
+    action: ArchiveAction;
+  } | null>(null);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+
+  const columns = useMemo(
+    () =>
+      buildListColumns(canManage, {
+        viewingArchived,
+        onArchive: (row) => setArchiveTarget({ row, action: "archive" }),
+        onRestore: (row) => setArchiveTarget({ row, action: "restore" }),
+      }),
+    [canManage, viewingArchived],
+  );
+
+  const confirmArchiveAction = async () => {
+    if (!archiveTarget) return;
+    const { row, action } = archiveTarget;
+    setArchiveBusy(true);
+    try {
+      const response = await fetch("/api/employee/archive", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sheetRow: Number(row.id), action }),
+      });
+      const result = await readResponseJson<{ success?: boolean; message?: string }>(
+        response,
+        "action",
+      );
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Something went wrong. Please try again.");
+      }
+      setArchiveTarget(null);
+      pushToast({
+        title: action === "archive" ? "Employee Archived" : "Employee Restored",
+        body:
+          action === "archive"
+            ? `${row.name} was archived. All records are preserved.`
+            : `${row.name} was restored and is listed as Inactive.`,
+        variant: "success",
+      });
+      setReloadKey((key) => key + 1);
+    } catch (actionError) {
+      pushToast({
+        title: action === "archive" ? "Archive Failed" : "Restore Failed",
+        body: toUserFacingFetchError(actionError),
+        variant: "error",
+      });
+    } finally {
+      setArchiveBusy(false);
+    }
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -275,10 +369,18 @@ export default function EmployeeDirectoryPage() {
                 <option value="">All Status</option>
                 <option value={STATUS.ACTIVE}>{STATUS.ACTIVE}</option>
                 <option value={STATUS.INACTIVE}>{STATUS.INACTIVE}</option>
+                <option value={ARCHIVED_FILTER}>Archived</option>
               </Select>
             </div>
           ) : null}
         </div>
+
+        {viewingArchived ? (
+          <p className="border-ex-border bg-ex-surface text-ex-muted rounded-xl border px-4 py-3 text-sm">
+            Archived employees are hidden from the rest of the app. Their attendance, payroll, leave
+            and other records are kept. Use Restore to bring someone back.
+          </p>
+        ) : null}
 
         <DataTable
           loading={loading}
@@ -291,6 +393,52 @@ export default function EmployeeDirectoryPage() {
 
         {!loading && <Pagination pagination={pagination} onPageChange={handlePageChange} />}
       </div>
+
+      <ConfirmationDialog
+        open={Boolean(archiveTarget)}
+        title={archiveTarget?.action === "restore" ? "Restore Employee?" : "Archive Employee?"}
+        description={
+          archiveTarget ? (
+            archiveTarget.action === "archive" ? (
+              <>
+                Archive{" "}
+                <span className="text-ex-primary font-medium">{archiveTarget.row.name}</span>? They
+                will no longer appear in the employee list or in any employee picker. Their
+                attendance, payroll, leave and other records are preserved, and you can restore them
+                any time from <span className="text-ex-primary font-medium">Status → Archived</span>
+                .
+              </>
+            ) : (
+              <>
+                Restore{" "}
+                <span className="text-ex-primary font-medium">{archiveTarget.row.name}</span>? They
+                will appear in the <span className="text-ex-primary font-medium">Inactive</span>{" "}
+                list again. Their account stays inactive until you set it to Active.
+              </>
+            )
+          ) : (
+            ""
+          )
+        }
+        confirmText={archiveTarget?.action === "restore" ? "Restore" : "Archive"}
+        confirmVariant={archiveTarget?.action === "restore" ? "primary" : "danger"}
+        busy={archiveBusy}
+        busyText={archiveTarget?.action === "restore" ? "Restoring…" : "Archiving…"}
+        icon={
+          archiveTarget?.action === "restore" ? (
+            <ArchiveRestore className="size-5 text-white" aria-hidden />
+          ) : (
+            <Archive className="size-5 text-white" aria-hidden />
+          )
+        }
+        iconContainerClassName={
+          archiveTarget?.action === "restore" ? "bg-ex-secondary" : "bg-rose-600"
+        }
+        onCancel={() => {
+          if (!archiveBusy) setArchiveTarget(null);
+        }}
+        onConfirm={() => void confirmArchiveAction()}
+      />
     </div>
   );
 }
