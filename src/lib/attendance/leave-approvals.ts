@@ -8,7 +8,10 @@ import { applyLeaveDatesToRows } from "@/lib/attendance/leave-bucket/operations"
 import { leaveDaysFromRecord } from "@/lib/attendance/leave-display";
 import {
   countsTowardLeaveQuota,
+  isApprovedLeaveStatus,
+  isStatus,
   LEAVE_STATUS,
+  usesCancelReasonColumn,
   type LeaveStatus,
 } from "@/lib/attendance/leave-status";
 import { applyLeaveBucketRowFormat } from "@/lib/attendance/leave-bucket-format";
@@ -25,7 +28,10 @@ import {
   isHalfDayUnpaidWorkMode,
 } from "@/lib/attendance/constants";
 import { getAdminFirestore } from "@/lib/firebase/admin";
-import { upsertApprovedLeaveAttendance } from "@/lib/google/attendance-sheets";
+import {
+  clearApprovedLeaveAttendance,
+  upsertApprovedLeaveAttendance,
+} from "@/lib/google/attendance-sheets";
 import { leaveDateToIso, workModeForApprovedLeave } from "@/lib/payroll/leave-attendance";
 import { isAttendanceOnFirebase } from "@/lib/attendance/repository";
 
@@ -41,7 +47,11 @@ export type LeaveApplication = {
   reason: string;
   status: string;
   rejectReason: string;
+  /** Employee's reason when status is Cancellation Requested / Cancelled. */
+  cancelReason: string;
   rowIndex: number;
+  /** Set on grouped (display) ranges: every leave-bucket row merged into the range. */
+  rowIndexes?: number[];
   days: number;
 };
 
@@ -69,6 +79,12 @@ export function listLeaveApplicationsFromRows(params: {
   employeeName: string;
   attendanceSpreadsheetId: string;
   statusFilter?: LeaveStatus;
+  /**
+   * By default an `Accepted` filter also returns leave whose cancellation is still awaiting
+   * HR review (it remains approved leave for payroll, attendance and punch gates).
+   * HR screens pass `strictStatus` to match the exact status only.
+   */
+  strictStatus?: boolean;
 }): LeaveApplication[] {
   const applications: LeaveApplication[] = [];
 
@@ -83,8 +99,12 @@ export function listLeaveApplicationsFromRows(params: {
 
       const status = String(row[columns.status] ?? "").trim();
       if (!status) continue;
-      if (params.statusFilter && status.toLowerCase() !== params.statusFilter.toLowerCase()) {
-        continue;
+      if (params.statusFilter) {
+        const matches =
+          !params.strictStatus && isStatus(params.statusFilter, LEAVE_STATUS.ACCEPTED)
+            ? isApprovedLeaveStatus(status)
+            : status.toLowerCase() === params.statusFilter.toLowerCase();
+        if (!matches) continue;
       }
 
       const duration = columns.duration != null ? String(row[columns.duration] ?? "").trim() : "";
@@ -107,7 +127,13 @@ export function listLeaveApplicationsFromRows(params: {
         duration,
         reason,
         status,
-        rejectReason: String(row[columns.rejectReason] ?? "").trim(),
+        // The reject-reason column doubles as the cancellation reason for cancelled leave.
+        rejectReason: usesCancelReasonColumn(status)
+          ? ""
+          : String(row[columns.rejectReason] ?? "").trim(),
+        cancelReason: usesCancelReasonColumn(status)
+          ? String(row[columns.rejectReason] ?? "").trim()
+          : "",
         rowIndex,
         days: leaveDaysFromRecord({ date, duration }),
       });
@@ -122,6 +148,7 @@ export async function listLeaveApplications(params: {
   employeeName: string;
   attendanceSpreadsheetId: string;
   statusFilter?: LeaveStatus;
+  strictStatus?: boolean;
 }): Promise<LeaveApplication[]> {
   const rows = await readLeaveBucketRowsCached({
     employeeId: params.employeeId,
@@ -133,6 +160,7 @@ export async function listLeaveApplications(params: {
     employeeName: params.employeeName,
     attendanceSpreadsheetId: params.attendanceSpreadsheetId,
     statusFilter: params.statusFilter,
+    strictStatus: params.strictStatus,
   });
 }
 
@@ -443,4 +471,280 @@ export async function ensureAcceptedLeaveForDate(params: {
   }
 
   return applied.length > 0;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Cancel / withdraw                                                          */
+/* -------------------------------------------------------------------------- */
+
+export type LeaveCancelRef = { rowIndex: number; leaveType: LeaveBucketType };
+
+export type LeaveCancelSkip = LeaveCancelRef & { message: string };
+
+export type LeaveCancelOutcome = {
+  /** Pending (Applied) requests that were withdrawn immediately. */
+  withdrawn: LeaveApplication[];
+  /** Approved future leave for which a cancellation request was sent to HR. */
+  cancellationRequested: LeaveApplication[];
+  skipped: LeaveCancelSkip[];
+};
+
+async function persistLeaveBucketChange(params: {
+  employeeId: string;
+  attendanceSpreadsheetId: string;
+  rows: string[][];
+  changes: Array<{ rowIndex: number; leaveType: LeaveBucketType; status: string }>;
+}): Promise<void> {
+  const ref = {
+    employeeId: params.employeeId,
+    spreadsheetId: params.attendanceSpreadsheetId,
+  };
+
+  await saveLeaveBucketRows(ref, params.rows);
+
+  if (!isLeaveBucketOnFirebase() && params.attendanceSpreadsheetId.trim()) {
+    for (const change of params.changes) {
+      await applyLeaveBucketRowFormat({
+        spreadsheetId: params.attendanceSpreadsheetId,
+        rowIndex: change.rowIndex,
+        leaveType: change.leaveType,
+        status: change.status,
+      });
+    }
+  }
+}
+
+/**
+ * Employee self-service cancel:
+ *  - Applied  -> withdrawn immediately (status Cancelled, balance freed straight away).
+ *  - Accepted -> only for future dates; becomes "Cancellation Requested" until HR decides.
+ * Any other status (Rejected / already cancelled / cancellation already requested) is skipped.
+ */
+export async function cancelLeaveApplications(params: {
+  employeeId: string;
+  employeeName: string;
+  attendanceSpreadsheetId: string;
+  items: LeaveCancelRef[];
+  reason?: string;
+  todayIso: string;
+}): Promise<LeaveCancelOutcome> {
+  const reason = String(params.reason ?? "").trim();
+  const rows = migrateLeaveBucketRows(
+    await readLeaveBucketRows({
+      employeeId: params.employeeId,
+      spreadsheetId: params.attendanceSpreadsheetId,
+    }),
+  ).map((row) => normalizeLeaveBucketRow(row));
+
+  const outcome: LeaveCancelOutcome = { withdrawn: [], cancellationRequested: [], skipped: [] };
+  const changes: Array<{ rowIndex: number; leaveType: LeaveBucketType; status: string }> = [];
+  const seen = new Set<string>();
+
+  for (const item of params.items) {
+    const key = `${item.rowIndex}:${item.leaveType}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const columns = LEAVE_BUCKET_COLUMN_GROUPS[item.leaveType];
+    const row = rows[item.rowIndex];
+    const date = columns && row ? String(row[columns.date] ?? "").trim() : "";
+
+    if (!columns || !row || item.rowIndex < 1 || !date) {
+      outcome.skipped.push({ ...item, message: "Leave application not found" });
+      continue;
+    }
+
+    const status = String(row[columns.status] ?? "").trim();
+    const duration = columns.duration != null ? String(row[columns.duration] ?? "").trim() : "";
+    const leaveReason = columns.reason != null ? String(row[columns.reason] ?? "").trim() : "";
+    const snapshot = (nextStatus: string): LeaveApplication => ({
+      id: buildLeaveApplicationId({
+        employeeId: params.employeeId,
+        attendanceSpreadsheetId: params.attendanceSpreadsheetId,
+        rowIndex: item.rowIndex,
+        leaveType: item.leaveType,
+        date,
+      }),
+      employeeId: params.employeeId,
+      employeeName: params.employeeName,
+      attendanceSpreadsheetId: params.attendanceSpreadsheetId,
+      leaveType: item.leaveType,
+      slot: String(row[0] ?? "").trim(),
+      date,
+      duration,
+      reason: leaveReason,
+      status: nextStatus,
+      rejectReason: "",
+      cancelReason: reason,
+      rowIndex: item.rowIndex,
+      days: leaveDaysFromRecord({ date, duration }),
+    });
+
+    if (isStatus(status, LEAVE_STATUS.APPLIED)) {
+      row[columns.status] = LEAVE_STATUS.CANCELLED;
+      row[columns.rejectReason] = reason;
+      changes.push({
+        rowIndex: item.rowIndex,
+        leaveType: item.leaveType,
+        status: LEAVE_STATUS.CANCELLED,
+      });
+      outcome.withdrawn.push(snapshot(LEAVE_STATUS.CANCELLED));
+      continue;
+    }
+
+    if (isStatus(status, LEAVE_STATUS.ACCEPTED)) {
+      const dateIso = leaveDateToIso(date);
+      if (!dateIso || dateIso <= params.todayIso) {
+        outcome.skipped.push({
+          ...item,
+          message:
+            "Only upcoming approved leave can be cancelled. Please contact HR for this date.",
+        });
+        continue;
+      }
+
+      row[columns.status] = LEAVE_STATUS.CANCELLATION_REQUESTED;
+      row[columns.rejectReason] = reason;
+      changes.push({
+        rowIndex: item.rowIndex,
+        leaveType: item.leaveType,
+        status: LEAVE_STATUS.CANCELLATION_REQUESTED,
+      });
+      outcome.cancellationRequested.push(snapshot(LEAVE_STATUS.CANCELLATION_REQUESTED));
+      continue;
+    }
+
+    if (isStatus(status, LEAVE_STATUS.CANCELLATION_REQUESTED)) {
+      outcome.skipped.push({
+        ...item,
+        message: "A cancellation request is already waiting for HR approval.",
+      });
+      continue;
+    }
+
+    outcome.skipped.push({
+      ...item,
+      message: `A leave request with status "${status || "Unknown"}" cannot be cancelled.`,
+    });
+  }
+
+  if (changes.length > 0) {
+    await persistLeaveBucketChange({
+      employeeId: params.employeeId,
+      attendanceSpreadsheetId: params.attendanceSpreadsheetId,
+      rows,
+      changes,
+    });
+  }
+
+  return outcome;
+}
+
+/**
+ * HR decision on a cancellation request.
+ *  - approve -> status Cancelled, balance is released and the "On Leave" attendance marker removed.
+ *  - reject  -> leave stays Accepted.
+ */
+export async function reviewLeaveCancellation(params: {
+  employeeId: string;
+  attendanceSpreadsheetId: string;
+  rowIndex: number;
+  leaveType: LeaveBucketType;
+  decision: "approve" | "reject";
+}): Promise<{ nextStatus: string }> {
+  const rows = migrateLeaveBucketRows(
+    await readLeaveBucketRows({
+      employeeId: params.employeeId,
+      spreadsheetId: params.attendanceSpreadsheetId,
+    }),
+  ).map((row) => normalizeLeaveBucketRow(row));
+
+  const row = rows[params.rowIndex];
+  const columns = LEAVE_BUCKET_COLUMN_GROUPS[params.leaveType];
+  const date = columns && row ? String(row[columns.date] ?? "").trim() : "";
+
+  if (!columns || !row || params.rowIndex < 1 || !date) {
+    throw new Error("Leave application not found");
+  }
+
+  const currentStatus = String(row[columns.status] ?? "").trim();
+  if (!isStatus(currentStatus, LEAVE_STATUS.CANCELLATION_REQUESTED)) {
+    throw new Error("Only leave cancellation requests can be reviewed");
+  }
+
+  const approved = params.decision === "approve";
+  const nextStatus = approved ? LEAVE_STATUS.CANCELLED : LEAVE_STATUS.ACCEPTED;
+
+  row[columns.status] = nextStatus;
+  if (!approved) {
+    // Leave stays in force: drop the employee's cancellation reason.
+    row[columns.rejectReason] = "";
+  }
+
+  await persistLeaveBucketChange({
+    employeeId: params.employeeId,
+    attendanceSpreadsheetId: params.attendanceSpreadsheetId,
+    rows,
+    changes: [{ rowIndex: params.rowIndex, leaveType: params.leaveType, status: nextStatus }],
+  });
+
+  if (approved) {
+    const dateIso = leaveDateToIso(date);
+    if (dateIso && !dateStillCoveredByApprovedLeave(rows, dateIso)) {
+      await clearApprovedLeaveAttendanceForDate({
+        employeeId: params.employeeId,
+        attendanceSpreadsheetId: params.attendanceSpreadsheetId,
+        dateIso,
+      });
+    }
+  }
+
+  return { nextStatus };
+}
+
+/** True when another approved leave (e.g. the other half of the day) still covers the date. */
+function dateStillCoveredByApprovedLeave(rows: string[][], dateIso: string): boolean {
+  for (let rowIndex = 1; rowIndex < rows.length; rowIndex++) {
+    const row = normalizeLeaveBucketRow(rows[rowIndex]);
+    for (const leaveType of LEAVE_TYPES) {
+      const columns = LEAVE_BUCKET_COLUMN_GROUPS[leaveType];
+      const date = String(row[columns.date] ?? "").trim();
+      if (!date || leaveDateToIso(date) !== dateIso) continue;
+      if (isApprovedLeaveStatus(String(row[columns.status] ?? ""))) return true;
+    }
+  }
+  return false;
+}
+
+async function clearApprovedLeaveAttendanceForDate(params: {
+  employeeId: string;
+  attendanceSpreadsheetId: string;
+  dateIso: string;
+}): Promise<void> {
+  if (isAttendanceOnFirebase() && params.employeeId.trim()) {
+    const dayRef = getAdminFirestore()
+      .collection("attendance")
+      .doc(params.employeeId.trim())
+      .collection("days")
+      .doc(params.dateIso);
+
+    const snap = await dayRef.get();
+    if (!snap.exists) return;
+
+    const existing = (snap.data() ?? {}) as Record<string, unknown>;
+    const onLeave = String(existing.status ?? "").trim() === WORKING_STATUS.ON_LEAVE;
+    const hasPunch = String(existing.punchIn ?? "").trim() !== "";
+    // Never delete a day on which the employee actually punched in.
+    if (onLeave && !hasPunch) {
+      await dayRef.delete();
+    }
+    return;
+  }
+
+  if (params.attendanceSpreadsheetId.trim()) {
+    await clearApprovedLeaveAttendance({
+      spreadsheetId: params.attendanceSpreadsheetId,
+      dateIso: params.dateIso,
+    });
+  }
 }

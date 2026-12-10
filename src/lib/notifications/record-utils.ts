@@ -53,7 +53,10 @@ export function effectiveNotificationExpiresAt(record: NotificationRecord): stri
     record.type === "leave_submitted_employee" ||
     record.type === "leave_approved" ||
     record.type === "leave_rejected" ||
-    record.type === "leave_upcoming"
+    record.type === "leave_upcoming" ||
+    record.type === "leave_cancellation_requested" ||
+    record.type === "leave_cancelled" ||
+    record.type === "leave_cancellation_rejected"
   ) {
     const dates = record.body.match(/\d{1,2}\/\d{1,2}\/\d{4}/g) ?? [];
     const endDate = dateFromDayMonthYear(dates.at(-1) ?? "");

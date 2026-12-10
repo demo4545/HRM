@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { ROLES } from "@/app/consts/common";
 import { resolveAttendanceEmployeeBySheetRow } from "@/lib/attendance/employee";
 import { listLeaveApplications } from "@/lib/attendance/leave-approvals";
-import { LEAVE_STATUS } from "@/lib/attendance/leave-status";
+import { isApprovedLeaveStatus, LEAVE_STATUS } from "@/lib/attendance/leave-status";
 import {
   getAttendanceRepository,
   hasAttendanceStorage,
@@ -98,7 +98,7 @@ export const GET = withActiveSession(async (req, user) => {
           if (!dateIso || dateIso < fromIso || dateIso > toIso) continue;
           const status = leave.status.trim().toLowerCase();
           if (status === LEAVE_STATUS.APPLIED.toLowerCase()) pendingLeaveCount += 1;
-          if (status === LEAVE_STATUS.ACCEPTED.toLowerCase()) {
+          if (isApprovedLeaveStatus(leave.status)) {
             acceptedLeaveDays += Number(leave.days) || 0;
           }
         }

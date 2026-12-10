@@ -15,7 +15,7 @@ import {
 } from "@/lib/attendance/constants";
 import type { AttendanceEmployeeContext } from "@/lib/attendance/employee";
 import { getAttendanceRepository } from "@/lib/attendance/repository";
-import { LEAVE_STATUS } from "@/lib/attendance/leave-status";
+import { isActiveLeaveStatus, LEAVE_STATUS } from "@/lib/attendance/leave-status";
 import {
   allocateLeaveDates,
   countLeaveBucketUsage,
@@ -150,11 +150,7 @@ function pastAbsenceScanFromIso(
 
 function hasActiveLeaveForDate(leaves: LeaveApplication[]): boolean {
   return leaves.some((leave) => {
-    const status = leave.status.trim().toLowerCase();
-    return (
-      status === LEAVE_STATUS.ACCEPTED.toLowerCase() ||
-      status === LEAVE_STATUS.APPLIED.toLowerCase()
-    );
+    return isActiveLeaveStatus(leave.status);
   });
 }
 

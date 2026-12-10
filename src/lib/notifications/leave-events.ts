@@ -1,7 +1,4 @@
-import {
-  formatLeaveDurationDisplay,
-  isHalfDayLeaveDuration,
-} from "@/lib/attendance/leave-display";
+import { formatLeaveDurationDisplay, isHalfDayLeaveDuration } from "@/lib/attendance/leave-display";
 import { parseLeaveDisplayDate } from "@/lib/attendance/leave-range-display";
 import { sendLeaveReviewedEmail } from "@/lib/email/leave-emails";
 import type { EmailDeliveryResult } from "@/lib/email/types";
@@ -172,6 +169,119 @@ export async function notifyLeaveReviewed(params: {
     console.error("Leave review email error:", error);
     return { email: { sent: false, reason, to: employeeEmail } };
   }
+}
+
+function describeLeave(context: LeaveNotificationContext): string {
+  const leaveLabel = formatLeaveTypeLabel(context.leaveType);
+  const durationLabel = formatLeaveDurationDisplay(context.duration);
+  const halfDay = isHalfDayLeaveDuration(context.duration);
+  return `${leaveLabel} ${halfDay ? `${durationLabel.toLowerCase()} ` : ""}leave for ${context.dateRange}`;
+}
+
+/** Employee withdrew a pending request: tell the employee (confirmation) and HR (request is gone). */
+export async function notifyLeaveWithdrawn(
+  context: LeaveNotificationContext & { cancelReason?: string },
+): Promise<number> {
+  const expiresAt = resolveLeaveNotificationExpiresAt(context.dateRange);
+  const hrRecipients = await listHrAndSuperAdminRecipients();
+  const what = describeLeave(context);
+  const reasonSuffix = context.cancelReason?.trim()
+    ? ` Reason: ${context.cancelReason.trim()}`
+    : "";
+  const inputs = [];
+
+  inputs.push({
+    recipientSheetRow: context.employeeSheetRow,
+    recipientEmployeeId: context.employeeId,
+    type: NOTIFICATION_TYPES.LEAVE_CANCELLED as NotificationType,
+    title: "Leave request withdrawn",
+    body: `Your ${what} was withdrawn. The request is now marked Cancelled and your leave balance has been restored.`,
+    href: "/leave",
+    dedupeKey: context.applicationId
+      ? `leave_withdrawn_employee:${context.applicationId}`
+      : undefined,
+    expiresAt,
+  });
+
+  for (const recipient of hrRecipients) {
+    inputs.push({
+      recipientSheetRow: recipient.sheetRow,
+      recipientEmployeeId: recipient.employeeId,
+      type: NOTIFICATION_TYPES.LEAVE_CANCELLED as NotificationType,
+      title: "Leave request withdrawn",
+      body: `${context.employeeName} withdrew their pending ${what}.${reasonSuffix}`,
+      href: "/leave/approvals",
+      dedupeKey: context.applicationId
+        ? `leave_withdrawn_hr:${context.applicationId}:${recipient.sheetRow}`
+        : undefined,
+      expiresAt,
+    });
+  }
+
+  return createNotifications(inputs);
+}
+
+/** Employee asked to cancel approved leave: notify HR/Admin to review it. */
+export async function notifyLeaveCancellationRequested(
+  context: LeaveNotificationContext & { cancelReason?: string },
+): Promise<number> {
+  const expiresAt = resolveLeaveNotificationExpiresAt(context.dateRange);
+  const hrRecipients = await listHrAndSuperAdminRecipients();
+  const what = describeLeave(context);
+  const reasonSuffix = context.cancelReason?.trim()
+    ? ` Reason: ${context.cancelReason.trim()}`
+    : "";
+
+  return createNotifications(
+    hrRecipients.map((recipient) => ({
+      recipientSheetRow: recipient.sheetRow,
+      recipientEmployeeId: recipient.employeeId,
+      type: NOTIFICATION_TYPES.LEAVE_CANCELLATION_REQUESTED as NotificationType,
+      title: "Leave cancellation request",
+      body: `${context.employeeName} requested to cancel their approved ${what}.${reasonSuffix}`,
+      href: "/leave/approvals",
+      dedupeKey: context.applicationId
+        ? `leave_cancellation_requested:${context.applicationId}:${recipient.sheetRow}`
+        : undefined,
+      expiresAt,
+    })),
+  );
+}
+
+/** HR decided on a cancellation request: tell the employee. */
+export async function notifyLeaveCancellationReviewed(params: {
+  context: LeaveNotificationContext;
+  decision: "approve" | "reject";
+  rejectReason?: string;
+}): Promise<number> {
+  const { context, decision, rejectReason } = params;
+  const approved = decision === "approve";
+  const expiresAt = resolveLeaveNotificationExpiresAt(context.dateRange);
+  const what = describeLeave(context);
+
+  let body = approved
+    ? `Your cancellation request for ${what} was approved. The leave is cancelled and your leave balance has been restored.`
+    : `Your cancellation request for ${what} was declined. The leave remains approved.`;
+  if (!approved && rejectReason?.trim()) {
+    body += ` Reason: ${rejectReason.trim()}`;
+  }
+
+  return createNotifications([
+    {
+      recipientSheetRow: context.employeeSheetRow,
+      recipientEmployeeId: context.employeeId,
+      type: (approved
+        ? NOTIFICATION_TYPES.LEAVE_CANCELLED
+        : NOTIFICATION_TYPES.LEAVE_CANCELLATION_REJECTED) as NotificationType,
+      title: approved ? "Leave cancellation approved" : "Leave cancellation declined",
+      body,
+      href: "/leave",
+      dedupeKey: context.applicationId
+        ? `leave_cancellation_review:${context.applicationId}:${decision}`
+        : undefined,
+      expiresAt,
+    },
+  ]);
 }
 
 export function getLeaveStartDateFromRange(dateRange: string): Date | null {

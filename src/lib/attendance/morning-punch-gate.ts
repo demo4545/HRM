@@ -1,7 +1,7 @@
 import { roleCanPunchInOut } from "@/lib/attendance/absence-gate";
 import { isBeforeTodayNoPunchExplainCutoff } from "@/lib/attendance/attendance-cutoffs";
 import { getCompanyLeaveHolidayDates } from "@/lib/attendance/company-leave-holidays";
-import { LEAVE_STATUS } from "@/lib/attendance/leave-status";
+import { isActiveLeaveStatus } from "@/lib/attendance/leave-status";
 import { listLeaveApplications } from "@/lib/attendance/leave-approvals";
 import { resolveAttendanceEmployee } from "@/lib/attendance/employee";
 import {
@@ -29,11 +29,7 @@ function hasActiveLeaveToday(
 ): boolean {
   return leaves.some((leave) => {
     if (leaveDateToIso(leave.date) !== todayIso) return false;
-    const status = leave.status.trim().toLowerCase();
-    return (
-      status === LEAVE_STATUS.ACCEPTED.toLowerCase() ||
-      status === LEAVE_STATUS.APPLIED.toLowerCase()
-    );
+    return isActiveLeaveStatus(leave.status);
   });
 }
 

@@ -169,7 +169,10 @@ function effectiveExpiresAt(record: NotificationRecord): string {
     record.type === "leave_submitted_employee" ||
     record.type === "leave_approved" ||
     record.type === "leave_rejected" ||
-    record.type === "leave_upcoming"
+    record.type === "leave_upcoming" ||
+    record.type === "leave_cancellation_requested" ||
+    record.type === "leave_cancelled" ||
+    record.type === "leave_cancellation_rejected"
   ) {
     const dates = record.body.match(/\d{1,2}\/\d{1,2}\/\d{4}/g) ?? [];
     const endDate = dateFromDayMonthYear(dates.at(-1) ?? "");
@@ -450,9 +453,7 @@ export async function deleteNotificationsByDedupePrefix(dedupePrefix: string): P
   await sheets.spreadsheets.values.batchClear({
     spreadsheetId,
     requestBody: {
-      ranges: sheetRows.map(
-        (sheetRow) => `${NOTIFICATIONS_SHEET_NAME}!A${sheetRow}:K${sheetRow}`,
-      ),
+      ranges: sheetRows.map((sheetRow) => `${NOTIFICATIONS_SHEET_NAME}!A${sheetRow}:K${sheetRow}`),
     },
   });
 

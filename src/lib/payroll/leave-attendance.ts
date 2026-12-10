@@ -2,7 +2,7 @@ import type { LeaveBucketType } from "@/lib/attendance/leave-bucket-layout";
 import { leaveDaysFromDurationLabel } from "@/lib/attendance/leave-display";
 import { parseLeaveDisplayDate } from "@/lib/attendance/leave-range-display";
 import { WORK_MODE, WORKING_STATUS } from "@/lib/attendance/constants";
-import { LEAVE_STATUS } from "@/lib/attendance/leave-status";
+import { isApprovedLeaveStatus } from "@/lib/attendance/leave-status";
 import type { PayrollAttendanceDay } from "@/lib/payroll/attendance-codes";
 
 export type LeaveAttendanceOverlay = {
@@ -58,7 +58,7 @@ export function buildAcceptedLeaveAttendanceOverlays(
   const overlays: LeaveAttendanceOverlay[] = [];
 
   for (const application of applications) {
-    if (application.status.trim().toLowerCase() !== LEAVE_STATUS.ACCEPTED.toLowerCase()) {
+    if (!isApprovedLeaveStatus(application.status)) {
       continue;
     }
 

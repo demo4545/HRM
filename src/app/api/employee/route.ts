@@ -185,11 +185,16 @@ export const GET = withActiveSession(async (req, user) => {
       );
     }
 
+    // "Archived" is a view of inactive employees that HR has archived. Every other
+    // view (including "All Status") leaves archived employees out.
+    const showArchived = canViewFullDetails && status.toLowerCase() === "archived";
+
     const { data, sheetRows, pagination } = processEmployeeSheet({
       data: raw,
       sheetRowNumbers,
       search,
-      status,
+      status: showArchived ? "" : status,
+      archived: showArchived ? "only" : "exclude",
       sortBy,
       order,
       page,

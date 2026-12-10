@@ -30,6 +30,10 @@ function parseStatusFilter(value: string | null): LeaveStatus | undefined {
   if (normalized === LEAVE_STATUS.APPLIED.toLowerCase()) return LEAVE_STATUS.APPLIED;
   if (normalized === LEAVE_STATUS.ACCEPTED.toLowerCase()) return LEAVE_STATUS.ACCEPTED;
   if (normalized === LEAVE_STATUS.REJECTED.toLowerCase()) return LEAVE_STATUS.REJECTED;
+  if (normalized === LEAVE_STATUS.CANCELLATION_REQUESTED.toLowerCase()) {
+    return LEAVE_STATUS.CANCELLATION_REQUESTED;
+  }
+  if (normalized === LEAVE_STATUS.CANCELLED.toLowerCase()) return LEAVE_STATUS.CANCELLED;
 
   return LEAVE_STATUS.APPLIED;
 }
@@ -127,6 +131,8 @@ export const GET = withActiveSession(async (req, user) => {
           employeeName: employee.employeeName,
           attendanceSpreadsheetId: employee.attendanceSpreadsheetId,
           statusFilter,
+          // HR tabs show exact statuses (Accepted must not include cancellation requests).
+          strictStatus: true,
         }),
       ),
     );
