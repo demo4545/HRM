@@ -86,7 +86,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   if (loading || !user) {
     return (
-      <div className="bg-ex-bg flex min-h-screen items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <div className="border-ex-border border-t-ex-secondary size-10 animate-spin rounded-full border-2" />
           <p className="text-ex-muted text-sm">Loading workspace…</p>
@@ -97,7 +97,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   if (gateApplies && gateActive) {
     return (
-      <div className="bg-ex-bg flex min-h-screen items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <div className="border-ex-border border-t-ex-secondary size-10 animate-spin rounded-full border-2" />
           <p className="text-ex-muted text-sm">Redirecting to punch desk…</p>
@@ -109,7 +109,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   return (
     <TodayAttendanceProvider>
       <NotificationsProvider>
-        <div className="bg-ex-bg min-h-screen">
+        <div className="min-h-screen">
           <AppSidebar />
           <div className="flex min-w-0 flex-col lg:pl-64">
             <AppHeader />

@@ -88,15 +88,10 @@ export function DataTable<T extends { id: string }>({
   }
 
   return (
-    <div
-      className={cn(
-        "border-ex-border bg-ex-elevated overflow-hidden rounded-xl border shadow-sm dark:shadow-none",
-        className,
-      )}
-    >
+    <div className={cn("ex-glass-dense overflow-hidden rounded-2xl border", className)}>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[640px] text-left text-sm">
-          <thead className="bg-ex-surface text-ex-muted text-xs tracking-wide capitalize">
+          <thead className="bg-ex-surface/60 text-ex-muted text-xs tracking-wide capitalize">
             <tr>
               {columns.map((c) => {
                 const key = String(c.key);

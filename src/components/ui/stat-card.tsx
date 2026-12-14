@@ -14,7 +14,7 @@ export function StatCard({
   return (
     <div
       className={cn(
-        "border-ex-border bg-ex-elevated hover:border-ex-secondary/20 rounded-xl border p-4 shadow-sm transition dark:shadow-none",
+        "ex-glass hover:border-ex-secondary/30 rounded-2xl border p-4 transition",
         className,
       )}
     >

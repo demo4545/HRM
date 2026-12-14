@@ -4,43 +4,43 @@
    next-themes) instead of the OS-level prefers-color-scheme setting. */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Exhibyte HRM — professional people-ops palette */
+/* Exhibyte HRM — Sapphire & Peach: mesh background + glass surfaces */
 :root {
   color-scheme: light; /* native controls: date pickers, scrollbars, selects */
-  --ex-bg: #f6f7f9;
-  --ex-surface: #eef0f3;
+  --ex-bg: #f5f8fe;
+  --ex-surface: #eaf0fb;
   --ex-surface-elevated: #ffffff;
 
   /* Text & UI chrome */
-  --ex-primary: #1a2332;
-  --ex-muted: #64748b;
-  --ex-border: #e2e6ec;
+  --ex-primary: #0f1b33;
+  --ex-muted: #475775;
+  --ex-border: #dbe3f1;
 
   /* Brand — actions, links, active nav */
-  --ex-secondary: #0f766e;
-  --ex-secondary-hover: #0d635c;
-  --ex-ring: #0f766e;
+  --ex-secondary: #2563eb;
+  --ex-secondary-hover: #1d4ed8;
+  --ex-ring: #2563eb;
 
   /* Highlights — charts, badges, accents */
-  --ex-accent: #c27803;
-  --ex-accent-muted: #fef3c7;
+  --ex-accent: #c2570c;
+  --ex-accent-muted: #ffedd5;
 
   /* Status chips & alert banners */
   --ex-chip-warning-bg: #fef3c7;
   --ex-chip-warning-fg: #92400e;
   --ex-chip-warning-border: #fcd34d;
-  --ex-chip-accent-bg: #fef3c7;
-  --ex-chip-accent-fg: #78350f;
-  --ex-chip-accent-border: #fbbf24;
+  --ex-chip-accent-bg: #ffedd5;
+  --ex-chip-accent-fg: #9a3412;
+  --ex-chip-accent-border: #fdba74;
   --ex-chip-success-bg: #d1fae5;
   --ex-chip-success-fg: #047857;
   --ex-chip-success-border: #6ee7b7;
   --ex-chip-danger-bg: #ffe4e6;
   --ex-chip-danger-fg: #be123c;
   --ex-chip-danger-border: #fda4af;
-  --ex-chip-info-bg: #e0f2fe;
-  --ex-chip-info-fg: #0369a1;
-  --ex-chip-info-border: #7dd3fc;
+  --ex-chip-info-bg: #dbeafe;
+  --ex-chip-info-fg: #1e40af;
+  --ex-chip-info-border: #93c5fd;
   --ex-banner-warning-bg: #fffbeb;
   --ex-banner-warning-fg: #78350f;
   --ex-banner-warning-muted: #92400e;
@@ -53,50 +53,67 @@
   --ex-banner-danger-border: #fecaca;
 
   /* Charts */
-  --ex-chart-1: #0f766e;
-  --ex-chart-2: #059669;
-  --ex-chart-3: #c27803;
-  --ex-chart-4: #6366f1;
+  --ex-chart-1: #2563eb;
+  --ex-chart-2: #0ea5e9;
+  --ex-chart-3: #f97316;
+  --ex-chart-4: #14b8a6;
   --ex-chart-5: #94a3b8;
   --ex-chart-6: #7c3aed;
   --ex-chart-7: #0284c7;
   --ex-chart-8: #e11d48;
   --ex-chart-9: #db2777;
   --ex-chart-10: #ea580c;
+  --ex-brand-from: #2563eb;
+  --ex-brand-to: #0369a1;
+  --ex-brand-glow: rgba(37, 99, 235, 0.35);
+  --ex-glass: rgba(255, 255, 255, 0.62);
+  --ex-glass-dense: rgba(255, 255, 255, 0.86);
+  --ex-glass-border: rgba(255, 255, 255, 0.75);
+  --ex-glass-highlight: rgba(255, 255, 255, 0.85);
+  --ex-glass-shadow: 0 10px 30px rgba(37, 99, 235, 0.1);
+  --ex-glass-sheen: none;
+  --ex-glass-blur: 20px;
+  --ex-glass-sat: 160%;
+  --ex-mesh:
+    radial-gradient(55% 60% at 8% 6%, rgba(147, 197, 253, 0.7) 0%, transparent 62%),
+    radial-gradient(45% 55% at 92% 4%, rgba(254, 215, 170, 0.6) 0%, transparent 60%),
+    radial-gradient(50% 55% at 96% 96%, rgba(186, 230, 253, 0.65) 0%, transparent 62%),
+    radial-gradient(45% 50% at 6% 98%, rgba(153, 246, 228, 0.55) 0%, transparent 60%),
+    radial-gradient(35% 40% at 55% 55%, rgba(254, 205, 211, 0.4) 0%, transparent 65%);
 }
 
 .dark {
   color-scheme: dark;
-  --ex-bg: #0c1017;
-  --ex-surface: #151b24;
-  --ex-surface-elevated: #1c2430;
+  --ex-bg: #070b16;
+  --ex-surface: #101a31;
+  --ex-surface-elevated: #141d36;
 
-  --ex-primary: #e8edf3;
-  --ex-muted: #94a3b8;
-  --ex-border: #2d3748;
+  --ex-primary: #eef3ff;
+  --ex-muted: #a8b6d6;
+  --ex-border: #25324f;
 
-  --ex-secondary: #2dd4bf;
-  --ex-secondary-hover: #14b8a6;
-  --ex-ring: #2dd4bf;
+  --ex-secondary: #60a5fa;
+  --ex-secondary-hover: #3b82f6;
+  --ex-ring: #60a5fa;
 
-  --ex-accent: #fbbf24;
-  --ex-accent-muted: #422006;
+  --ex-accent: #fdba74;
+  --ex-accent-muted: #431407;
 
   --ex-chip-warning-bg: #5c4828;
   --ex-chip-warning-fg: #fde68a;
   --ex-chip-warning-border: #d97706;
-  --ex-chip-accent-bg: #5c4828;
-  --ex-chip-accent-fg: #fbbf24;
-  --ex-chip-accent-border: #f59e0b;
+  --ex-chip-accent-bg: #4a2a14;
+  --ex-chip-accent-fg: #fdba74;
+  --ex-chip-accent-border: #c2570c;
   --ex-chip-success-bg: #064e3b;
   --ex-chip-success-fg: #6ee7b7;
   --ex-chip-success-border: #059669;
   --ex-chip-danger-bg: #6b3040;
   --ex-chip-danger-fg: #fecdd3;
   --ex-chip-danger-border: #fb7185;
-  --ex-chip-info-bg: #1e3a5f;
-  --ex-chip-info-fg: #7dd3fc;
-  --ex-chip-info-border: #0284c7;
+  --ex-chip-info-bg: #172a54;
+  --ex-chip-info-fg: #93c5fd;
+  --ex-chip-info-border: #2563eb;
   --ex-banner-warning-bg: #5c4828;
   --ex-banner-warning-fg: #fde68a;
   --ex-banner-warning-muted: #fcd34d;
@@ -108,16 +125,33 @@
   --ex-banner-danger-fg: #ffe4e6;
   --ex-banner-danger-border: #fb7185;
 
-  --ex-chart-1: #2dd4bf;
-  --ex-chart-2: #34d399;
-  --ex-chart-3: #fbbf24;
-  --ex-chart-4: #818cf8;
+  --ex-chart-1: #60a5fa;
+  --ex-chart-2: #38bdf8;
+  --ex-chart-3: #fdba74;
+  --ex-chart-4: #5eead4;
   --ex-chart-5: #64748b;
   --ex-chart-6: #a78bfa;
   --ex-chart-7: #38bdf8;
   --ex-chart-8: #fb7185;
   --ex-chart-9: #f472b6;
   --ex-chart-10: #fb923c;
+  --ex-brand-from: #2563eb;
+  --ex-brand-to: #0369a1;
+  --ex-brand-glow: rgba(37, 99, 235, 0.5);
+  --ex-glass: rgba(17, 26, 50, 0.58);
+  --ex-glass-dense: rgba(11, 17, 36, 0.82);
+  --ex-glass-border: rgba(140, 170, 255, 0.15);
+  --ex-glass-highlight: rgba(170, 195, 255, 0.16);
+  --ex-glass-shadow: 0 22px 48px rgba(2, 5, 16, 0.55);
+  --ex-glass-sheen: linear-gradient(180deg, rgba(140, 170, 255, 0.09), rgba(140, 170, 255, 0) 48%);
+  --ex-glass-blur: 38px;
+  --ex-glass-sat: 135%;
+  --ex-mesh:
+    radial-gradient(60% 65% at 6% 4%, rgba(37, 99, 235, 0.46) 0%, transparent 65%),
+    radial-gradient(48% 55% at 94% 6%, rgba(194, 92, 40, 0.26) 0%, transparent 62%),
+    radial-gradient(55% 60% at 98% 98%, rgba(14, 116, 170, 0.38) 0%, transparent 65%),
+    radial-gradient(48% 52% at 4% 100%, rgba(13, 148, 136, 0.32) 0%, transparent 62%),
+    radial-gradient(40% 45% at 55% 50%, rgba(99, 102, 241, 0.16) 0%, transparent 68%);
 }
 
 @theme inline {
@@ -180,6 +214,89 @@
 
   body {
     @apply bg-ex-bg text-ex-primary font-sans antialiased;
+  }
+
+  /* Fixed mesh gradient behind the whole app. Glass surfaces blur this layer. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--ex-mesh);
+  }
+}
+
+/* ---------- Glass utilities ---------- */
+@utility ex-glass {
+  background-color: var(--ex-glass);
+  background-image: var(--ex-glass-sheen);
+  border-color: var(--ex-glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--ex-glass-highlight),
+    var(--ex-glass-shadow);
+  -webkit-backdrop-filter: blur(var(--ex-glass-blur)) saturate(var(--ex-glass-sat));
+  backdrop-filter: blur(var(--ex-glass-blur)) saturate(var(--ex-glass-sat));
+}
+
+/* Denser glass: tables, dialogs, menus and anything with lots of text. */
+@utility ex-glass-dense {
+  background-color: var(--ex-glass-dense);
+  border-color: var(--ex-glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--ex-glass-highlight),
+    var(--ex-glass-shadow);
+  -webkit-backdrop-filter: blur(var(--ex-glass-blur)) saturate(var(--ex-glass-sat));
+  backdrop-filter: blur(var(--ex-glass-blur)) saturate(var(--ex-glass-sat));
+}
+
+/* Flush bars (sidebar, header): glass without the lifted shadow. */
+@utility ex-glass-bar {
+  background-color: var(--ex-glass);
+  border-color: color-mix(in srgb, var(--ex-border) 70%, transparent);
+  -webkit-backdrop-filter: blur(var(--ex-glass-blur)) saturate(var(--ex-glass-sat));
+  backdrop-filter: blur(var(--ex-glass-blur)) saturate(var(--ex-glass-sat));
+}
+
+/* Primary action gradient (sapphire → deep blue). White text stays ≥ 5:1. */
+@utility ex-brand-gradient {
+  background-image: linear-gradient(135deg, var(--ex-brand-from), var(--ex-brand-to));
+  box-shadow: 0 6px 16px var(--ex-brand-glow);
+}
+
+/* Lighter blur on phones: cheaper to paint, easier on battery. */
+@media (max-width: 1023px) {
+  :root,
+  .dark {
+    --ex-glass-blur: 14px;
+  }
+}
+
+/* No backdrop-filter support, or the user asked for less transparency:
+   fall back to solid, fully readable surfaces. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root,
+  .dark {
+    --ex-glass: var(--ex-surface-elevated);
+    --ex-glass-dense: var(--ex-surface-elevated);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  .dark {
+    --ex-glass: var(--ex-surface-elevated);
+    --ex-glass-dense: var(--ex-surface-elevated);
+    --ex-glass-sheen: none;
+  }
+  body::before {
+    opacity: 0.5;
+  }
+}
+
+@media print {
+  body::before {
+    display: none;
   }
 }
 

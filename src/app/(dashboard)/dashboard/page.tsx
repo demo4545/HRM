@@ -1,10 +1,18 @@
 "use client";
 
 import { readResponseJson } from "@/lib/api/read-response-json";
-import Image from "next/image";
 import Link from "next/link";
-import { AlertTriangle, CalendarDays, Sparkles, Users } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  AlertTriangle,
+  CalendarDays,
+  CheckCircle2,
+  HelpCircle,
+  Megaphone,
+  Plus,
+  Users,
+  Wallet,
+} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 // import {
 //   Area,
 //   AreaChart,
@@ -15,9 +23,19 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 //   YAxis,
 // } from "recharts";
 import { AttendanceWidget } from "@/components/attendance/attendance-widget";
+import { AttendanceWeekCard } from "@/components/dashboard/attendance-week-card";
 import { DashboardAnnouncements } from "@/components/dashboard/dashboard-announcements";
-import { PageHeader } from "@/components/ui/page-header";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DashboardHeader,
+  formatLongDate,
+  HeaderActionLink,
+} from "@/components/dashboard/dashboard-header";
+import { DASHBOARD_PANEL_BODY, DashboardPanel } from "@/components/dashboard/dashboard-panel";
+import { SummaryTile } from "@/components/dashboard/summary-tile";
+import { LeaveBalanceCard } from "@/components/dashboard/leave-balance-card";
+import { MyRequestsCard } from "@/components/dashboard/my-requests-card";
+import { UpcomingEventsCard } from "@/components/dashboard/upcoming-events-card";
+import { WeeklyHoursCard } from "@/components/dashboard/weekly-hours-card";
 // import { DataTable } from "@/components/ui/data-table";
 import { Badge } from "@/components/ui/badge";
 // import { Button } from "@/components/ui/button";
@@ -28,13 +46,13 @@ import { canManageEmployees, roleCanPunchInOut } from "@/lib/auth/roles";
 import { parseLeaveDisplayDate } from "@/lib/attendance/leave-range-display";
 import { formatIsoDate } from "@/lib/attendance/time";
 import { COMPANY_HOLIDAYS_2026, type CompanyHoliday } from "@/lib/company-holidays";
-import { resolveProfileImageSrc } from "@/lib/employee";
 import { toUserFacingFetchError } from "@/lib/api/user-facing-error";
+import { getDayStatus } from "@/lib/dashboard/day-status";
+import { useHrSummary } from "@/hooks/use-hr-summary";
+import { useMyLeaveSummary } from "@/hooks/use-my-leave-summary";
+import { useWeekAttendance } from "@/hooks/use-week-attendance";
 import { useTodayAttendance } from "@/hooks/use-today-attendance";
 import { cn } from "@/lib/utils";
-
-/** Shared body height so holiday / on-leave / absence cards don’t jump while loading. */
-const DASHBOARD_PANEL_BODY = "h-80";
 
 // const headcountTrend = [
 //   { month: "Jan", onboarded: 4, attrition: 1 },
@@ -59,30 +77,10 @@ const DASHBOARD_PANEL_BODY = "h-80";
 //   { id: "3", item: "Complaint — Floor 3 AC", owner: "Facilities", status: "In review" },
 // ];
 
-function DashboardStatCard({
-  label,
-  value,
-  hint,
-  loading,
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-  loading?: boolean;
-}) {
-  return (
-    <div className="border-ex-border bg-ex-elevated hover:border-ex-secondary/20 flex h-full min-h-[9.5rem] flex-col rounded-xl border p-4 shadow-sm transition dark:shadow-none">
-      <p className="text-ex-muted text-xs font-medium tracking-wide uppercase">{label}</p>
-      <div className="mt-2 flex h-8 items-center">
-        {loading ? (
-          <div className="bg-ex-surface h-7 w-20 animate-pulse rounded-md" aria-hidden />
-        ) : (
-          <p className="text-ex-primary text-2xl leading-none font-semibold tabular-nums">{value}</p>
-        )}
-      </div>
-      {hint ? <p className="text-ex-muted mt-1 text-xs">{hint}</p> : null}
-    </div>
-  );
+function formatCompactRupees(amount: number): string {
+  if (amount >= 100000) return `₹${(amount / 100000).toFixed(1).replace(/\.0$/, "")}L`;
+  if (amount >= 1000) return `₹${(amount / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  return `₹${Math.round(amount)}`;
 }
 
 type OnLeaveEmployee = {
@@ -170,36 +168,10 @@ function leaveDurationMeta(duration: string): {
   return { label: "Full day", kind: "full" };
 }
 
-function UnapprovedAbsenceEmployeeCard({ employee }: { employee: UnapprovedAbsenceEmployee }) {
-  const [imageFailed, setImageFailed] = useState(false);
-  const profileSrc = resolveProfileImageSrc(employee.profileImage ?? "");
-  const showPhoto = Boolean(profileSrc) && !imageFailed;
-
-  return (
-    <div className="flex items-center gap-3 px-4 py-3.5">
-      {showPhoto ? (
-        <Image
-          src={profileSrc!}
-          alt={`${employee.employeeName} profile`}
-          width={40}
-          height={40}
-          unoptimized
-          className="border-ex-border size-10 shrink-0 rounded-full border object-cover"
-          onError={() => setImageFailed(true)}
-        />
-      ) : (
-        <div className="bg-ex-chip-danger-bg text-ex-chip-danger-fg flex size-10 shrink-0 items-center justify-center rounded-full text-xs font-bold">
-          {employeeInitials(employee.employeeName)}
-        </div>
-      )}
-      <div className="min-w-0 flex-1">
-        <p className="text-ex-primary truncate text-sm font-semibold">{employee.employeeName}</p>
-        <div className="mt-1">
-          <Badge variant="danger">No punch-in</Badge>
-        </div>
-      </div>
-    </div>
-  );
+function leaveTypeLabel(leaveType: string): string {
+  const normalized = leaveType.trim().toLowerCase();
+  if (!normalized || normalized === "leave") return "Leave";
+  return `${normalized.charAt(0).toUpperCase()}${normalized.slice(1)} leave`;
 }
 
 function LeaveEmployeeCard({
@@ -231,7 +203,10 @@ function LeaveEmployeeCard({
         <p className="text-ex-primary group-hover:text-ex-secondary truncate text-sm font-semibold transition">
           {employee.employeeName}
         </p>
-        <p className="text-ex-muted mt-0.5 truncate text-xs">{leaveDateLabel(employee.date)}</p>
+        <p className="text-ex-muted mt-0.5 truncate text-xs">
+          {showDetails ? `${leaveTypeLabel(employee.leaveType)} · ` : ""}
+          {leaveDateLabel(employee.date)}
+        </p>
       </div>
       <span
         className={cn(
@@ -261,116 +236,15 @@ function LeaveEmployeeCard({
   );
 }
 
-function holidayDateParts(holiday: CompanyHoliday): {
-  day: string;
-  weekday: string;
-  month: string;
-  monthIndex: number;
-} {
-  const date = new Date(`${holiday.date}T00:00:00`);
-  return {
-    day: String(date.getDate()).padStart(2, "0"),
-    weekday: new Intl.DateTimeFormat("en-IN", { weekday: "short" }).format(date),
-    month: new Intl.DateTimeFormat("en-IN", { month: "short" }).format(date),
-    monthIndex: date.getMonth(),
-  };
-}
-
-function holidayTypeIcon(name: string, isLeave: boolean): ReactNode {
-  const normalized = name.trim().toLowerCase();
-
-  if (normalized.includes("makar sankranti")) {
-    return <span aria-hidden="true">🪁</span>;
-  }
-  if (normalized.includes("republic day")) {
-    return <span aria-hidden="true">🇮🇳</span>;
-  }
-  if (normalized.includes("holi")) {
-    return <span aria-hidden="true">🎨</span>;
-  }
-  if (normalized.includes("dhuleti")) {
-    return <span aria-hidden="true">🌈</span>;
-  }
-  if (normalized.includes("independence day")) {
-    return <span aria-hidden="true">🇮🇳</span>;
-  }
-  if (normalized.includes("raksha bandhan")) {
-    return <span aria-hidden="true">🪢</span>;
-  }
-  if (normalized.includes("janmashtami")) {
-    return <span aria-hidden="true">🏺</span>;
-  }
-  if (normalized.includes("ganesh chaturthi")) {
-    return <span aria-hidden="true">🐘</span>;
-  }
-  if (normalized.includes("dussehra") || normalized.includes("vijaya dashami")) {
-    return <span aria-hidden="true">🏹</span>;
-  }
-  if (normalized.includes("diwali")) {
-    return <span aria-hidden="true">🪔</span>;
-  }
-  if (normalized.includes("new year")) {
-    return <span aria-hidden="true">🎉</span>;
-  }
-  if (normalized.includes("bhai dooj")) {
-    return <span aria-hidden="true">🧿</span>;
-  }
-  if (normalized.includes("christmas")) {
-    return <span aria-hidden="true">🎄</span>;
-  }
-
-  return isLeave ? <CalendarDays className="size-3" /> : <Sparkles className="size-3" />;
-}
-
-function UpcomingHolidayItem({
-  holiday,
-  // className,
-}: {
-  holiday: CompanyHoliday;
-  className?: string;
-}) {
-  const date = holidayDateParts(holiday);
-  const isLeave = holiday.type === "leave";
-
-  return (
-    <div className="border-ex-border bg-ex-surface/35 group flex min-w-0 items-center gap-3 rounded-xl border px-4 py-4">
-      <div
-        className={cn(
-          "flex size-12 shrink-0 flex-col items-center justify-center rounded-xl",
-          isLeave
-            ? "border-ex-chip-info-border bg-ex-chip-info-bg text-ex-chip-info-fg"
-            : "border-ex-chip-accent-border bg-ex-chip-accent-bg text-ex-chip-accent-fg",
-        )}
-      >
-        <span className="text-base leading-none font-bold">{date.day}</span>
-        <span className="mt-1 text-[10px] leading-none font-semibold uppercase">{date.month}</span>
-      </div>
-      <div className="min-w-0 flex-1">
-        <p className="text-ex-primary truncate text-sm font-semibold">{holiday.name}</p>
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="text-ex-muted text-xs">{date.weekday}</span>
-          <span className="text-ex-muted/50 text-xs">•</span>
-          <span
-            className={cn(
-              "inline-flex items-center gap-1 text-xs font-medium",
-              isLeave ? "text-ex-chip-info-fg" : "text-ex-chip-accent-fg",
-            )}
-          >
-            {holidayTypeIcon(holiday.name, isLeave)}
-            {isLeave ? "Leave" : "Celebration"}
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export default function DashboardPage() {
   const { user } = useAuth();
   const canManageLeave = user ? canManageEmployees(user.role) : false;
   const isEmployeeDashboard = user?.role === ROLES.EMPLOYEE || user?.role === ROLES.INTERN;
   const canShowAttendance = Boolean(user && roleCanPunchInOut(user.role));
-  const { loading: attendanceLoading } = useTodayAttendance();
+  const { today: todayAttendance, loading: attendanceLoading } = useTodayAttendance();
+  const weekAttendance = useWeekAttendance(canManageLeave);
+  const hrSummary = useHrSummary(canManageLeave);
+  const leaveSummary = useMyLeaveSummary(isEmployeeDashboard);
   const [leaveDate, setLeaveDate] = useState(formatIsoDate());
   const [onLeave, setOnLeave] = useState<OnLeaveEmployee[]>([]);
   const [totalEmployees, setTotalEmployees] = useState(0);
@@ -380,7 +254,7 @@ export default function DashboardPage() {
   const [unapprovedAbsenceFetchedDate, setUnapprovedAbsenceFetchedDate] = useState<string | null>(
     null,
   );
-  const [unapprovedAbsenceError, setUnapprovedAbsenceError] = useState<string | null>(null);
+  const [, setUnapprovedAbsenceError] = useState<string | null>(null);
   const [companyHolidays, setCompanyHolidays] = useState<CompanyHoliday[]>(COMPANY_HOLIDAYS_2026);
   const [holidaysUsingFallback, setHolidaysUsingFallback] = useState(false);
   const [holidaysLoading, setHolidaysLoading] = useState(true);
@@ -392,7 +266,6 @@ export default function DashboardPage() {
   const otherLeaveEmployees = onLeave.filter(
     (employee) => employee.leaveType.toLowerCase() !== "birthday",
   );
-  const unapprovedNoPunch = unapprovedAbsence;
   const canFetchUnapprovedAbsence = canManageLeave && Boolean(user?.sheetRow);
   const unapprovedAbsenceLoading =
     canFetchUnapprovedAbsence && unapprovedAbsenceFetchedDate !== leaveDate;
@@ -537,442 +410,389 @@ export default function DashboardPage() {
     };
   }, [holidayYear]);
 
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Dashboard"
-        description="Live attendance, leave, and holiday signals for your team."
-        // actions={
-        //   <>
-        //     <Button variant="outline" size="sm">
-        //       Export PDF
-        //     </Button>
-        //     <Button size="sm" variant="secondary">
-        //       New report
-        //     </Button>
-        //   </>
-        // }
-      />
+  // Company "leave" holidays = office closed. date → holiday name.
+  const officeClosedByDate = new Map(
+    companyHolidays
+      .filter((holiday) => holiday.type === "leave")
+      .map((holiday) => [holiday.date, holiday.name] as const),
+  );
+  const officeClosedDates = new Set(officeClosedByDate.keys());
+  const todayAbsentCount = leaveDate === formatIsoDate() ? unapprovedAbsence.length : 0;
 
-      <section className="flex flex-col gap-4 lg:flex-row lg:items-stretch">
-        <div
-          className={cn(
-            "grid shrink-0 gap-4",
-            canManageLeave ? "grid-cols-2 lg:w-[30rem]" : "grid-cols-1 lg:w-56",
-          )}
-        >
-          <DashboardStatCard
-            label={canManageLeave && leaveDate !== formatIsoDate() ? "On leave" : "On leave today"}
-            value={`${onLeave.length}/${totalEmployees}`}
-            loading={overviewLoading}
-            hint={displayDate(canManageLeave ? leaveDate : formatIsoDate())}
-          />
+  const whosOutDate = canManageLeave ? leaveDate : formatIsoDate();
+  // Weekends and office-closed holidays: nobody is expected at work, so "Everyone is
+  // available" and the availability bar would be misleading there.
+  const selectedDay = getDayStatus(whosOutDate, officeClosedByDate);
+  const todayStatus = getDayStatus(formatIsoDate(), officeClosedByDate);
+  const teamIn = Math.max(0, totalEmployees - onLeave.length);
+  const teamAvailability = totalEmployees > 0 ? (teamIn / totalEmployees) * 100 : 100;
+
+  const whosOutCard = (
+    <DashboardPanel
+      className="lg:col-span-7"
+      icon={<Users className="size-5" />}
+      iconClassName="bg-ex-chip-warning-bg text-ex-chip-warning-fg"
+      title={canManageLeave && leaveDate !== formatIsoDate() ? "Who’s Out" : "Who’s Out Today"}
+      subtitle={
+        selectedDay.nonWorking
+          ? `${selectedDay.label} · ${displayDate(whosOutDate)}`
+          : `Approved leave for ${displayDate(whosOutDate)}`
+      }
+      action={
+        <div className="flex flex-col items-end gap-2">
           {canManageLeave ? (
-            <DashboardStatCard
-              label={leaveDate !== formatIsoDate() ? "No punch-in" : "No punch-in today"}
-              value={String(unapprovedAbsence.length)}
-              loading={overviewLoading}
-              hint={displayDate(leaveDate)}
+            <Input
+              type="date"
+              value={leaveDate}
+              onChange={(event) => {
+                setOnLeaveLoading(true);
+                setUnapprovedAbsenceFetchedDate(null);
+                setLeaveDate(event.target.value);
+              }}
+              className="h-9 w-40"
+              aria-label="Select leave date"
             />
           ) : null}
-        </div>
-        <DashboardAnnouncements
-          className="min-w-0 flex-1"
-          loading={overviewLoading}
-          onLoadingChange={handleAnnouncementsLoadingChange}
-        />
-      </section>
-
-      <section className="grid gap-4 lg:grid-cols-3 lg:items-stretch">
-        <Card className="flex h-full w-full flex-col overflow-hidden">
-          <CardHeader className="bg-ex-surface/40 flex flex-row items-center justify-between gap-3 sm:gap-4">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="bg-ex-accent/15 text-ex-accent flex size-10 shrink-0 items-center justify-center rounded-xl">
-                <CalendarDays className="size-5" />
-              </div>
-              <div className="min-w-0">
-                <CardTitle className="text-balance">Upcoming Holidays</CardTitle>
-                <p className="text-ex-muted mt-0.5 text-sm">
-                  {holidaysUsingFallback
-                    ? "Showing default holiday list — live holidays could not be loaded"
-                    : "Company leave days and celebrations"}
-                </p>
-              </div>
-            </div>
-            {upcomingHolidays.length > 0 && !overviewLoading ? (
-              <Badge variant="accent" className="shrink-0 whitespace-nowrap">
-                {upcomingHolidays.length} upcoming
-              </Badge>
-            ) : overviewLoading ? (
-              <div className="bg-ex-surface h-6 w-24 shrink-0 animate-pulse rounded-full" />
-            ) : null}
-          </CardHeader>
-          <CardContent className="flex flex-1 flex-col p-5">
-            {overviewLoading ? (
-              <div className={cn("grid gap-3", DASHBOARD_PANEL_BODY)}>
-                {[0, 1, 2, 3].map((item) => (
-                  <div
-                    key={item}
-                    className="border-ex-border bg-ex-surface h-full min-h-16 animate-pulse rounded-xl border"
-                  />
-                ))}
-              </div>
-            ) : upcomingHolidays.length === 0 ? (
-              <div
-                className={cn(
-                  "border-ex-border flex flex-col items-center justify-center rounded-xl border border-dashed px-5 text-center",
-                  DASHBOARD_PANEL_BODY,
-                )}
-              >
-                <p className="text-ex-primary text-sm font-medium">No upcoming holidays</p>
-                <p className="text-ex-muted mt-1 text-xs">
-                  New company leave days and celebrations will appear here.
-                </p>
-              </div>
-            ) : (
-              <div className={cn(DASHBOARD_PANEL_BODY, "space-y-3 overflow-y-auto pr-1")}>
-                {upcomingHolidays.map((holiday) => (
-                  <UpcomingHolidayItem key={holiday.id} holiday={holiday} />
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card
-          className={cn(
-            "flex h-full flex-col overflow-hidden",
-            // Employees share the third column with Today's attendance; HR keeps absence there.
-            !canManageLeave && !isEmployeeDashboard && "lg:col-span-2",
-          )}
-        >
-          <CardHeader
-            className={cn(
-              "bg-ex-surface/40",
-              isEmployeeDashboard
-                ? "flex flex-row items-center justify-between gap-4"
-                : "flex flex-col gap-4",
-            )}
-          >
-            <div
-              className={cn(
-                isEmployeeDashboard
-                  ? "flex min-w-0 items-center gap-3"
-                  : "flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between",
-              )}
-            >
-              <div
-                className={cn(
-                  "flex min-w-0 gap-3",
-                  isEmployeeDashboard ? "items-center" : "items-start",
-                )}
-              >
-                <div
-                  className={cn(
-                    "bg-ex-chip-warning-bg text-ex-chip-warning-fg flex shrink-0 items-center justify-center rounded-xl",
-                    isEmployeeDashboard ? "size-10" : "size-11",
-                  )}
-                >
-                  <Users className="size-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <CardTitle className="text-balance">Employees On Leave</CardTitle>
-                  <p
-                    className={cn("text-ex-muted text-sm", isEmployeeDashboard ? "mt-0.5" : "mt-1")}
-                  >
-                    Approved leave for {displayDate(canManageLeave ? leaveDate : formatIsoDate())}
-                  </p>
-                </div>
-              </div>
-              {canManageLeave ? (
-                <Input
-                  type="date"
-                  value={leaveDate}
-                  onChange={(event) => {
-                    setOnLeaveLoading(true);
-                    setUnapprovedAbsenceFetchedDate(null);
-                    setLeaveDate(event.target.value);
-                  }}
-                  className="w-full sm:w-44 sm:shrink-0"
-                  aria-label="Select leave date"
-                />
-              ) : null}
-            </div>
-            {isEmployeeDashboard ? (
-              overviewLoading ? (
-                <div className="bg-ex-surface h-6 w-20 shrink-0 animate-pulse rounded-full" />
-              ) : (
-                <Badge
-                  variant={onLeave.length > 0 ? "warning" : "default"}
-                  className="shrink-0 whitespace-nowrap"
-                >
-                  {onLeave.length} on leave
+          {overviewLoading ? (
+            <div className="bg-ex-surface h-6 w-20 animate-pulse rounded-full" />
+          ) : (
+            <div className="flex flex-wrap justify-end gap-2">
+              {selectedDay.nonWorking && onLeave.length === 0 ? (
+                <Badge variant={selectedDay.kind === "holiday" ? "accent" : "default"}>
+                  {selectedDay.label}
                 </Badge>
-              )
-            ) : (
-              <div className="flex min-h-7 flex-wrap items-center gap-2">
-                {overviewLoading ? (
-                  <>
-                    <div className="bg-ex-surface h-6 w-20 animate-pulse rounded-full" />
-                    {canManageLeave ? (
-                      <div className="bg-ex-surface h-6 w-20 animate-pulse rounded-full" />
-                    ) : null}
-                  </>
-                ) : (
-                  <>
-                    <Badge variant={onLeave.length > 0 ? "warning" : "default"}>
-                      {onLeave.length} on leave
+              ) : (
+                <>
+                  <Badge variant={onLeave.length > 0 ? "warning" : "default"}>
+                    {onLeave.length} on leave
+                  </Badge>
+                  {canManageLeave ? (
+                    <Badge variant={birthdayLeaveEmployees.length > 0 ? "accent" : "default"}>
+                      {birthdayLeaveEmployees.length} birthday
                     </Badge>
-                    {canManageLeave ? (
-                      <Badge variant={birthdayLeaveEmployees.length > 0 ? "accent" : "default"}>
-                        {birthdayLeaveEmployees.length} birthday
-                      </Badge>
-                    ) : null}
-                  </>
-                )}
-              </div>
-            )}
-          </CardHeader>
-          <CardContent className="flex flex-1 flex-col p-5">
-            {onLeaveError ? (
-              <div className={cn("flex items-center", DASHBOARD_PANEL_BODY)}>
-                <p className="border-ex-banner-danger-border bg-ex-banner-danger-bg text-ex-banner-danger-fg w-full rounded-lg border px-4 py-3 text-sm">
-                  {onLeaveError}
+                  ) : null}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      }
+    >
+      <div className={cn(DASHBOARD_PANEL_BODY, "flex flex-col gap-4")}>
+        <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+          {onLeaveError ? (
+            <p className="border-ex-banner-danger-border bg-ex-banner-danger-bg text-ex-banner-danger-fg w-full rounded-lg border px-4 py-3 text-sm">
+              {onLeaveError}
+            </p>
+          ) : overviewLoading ? (
+            <div className="grid h-full gap-3">
+              {[0, 1, 2].map((item) => (
+                <div
+                  key={item}
+                  className="border-ex-border bg-ex-surface min-h-14 animate-pulse rounded-xl border"
+                />
+              ))}
+            </div>
+          ) : onLeave.length === 0 ? (
+            selectedDay.nonWorking ? (
+              <div className="border-ex-border bg-ex-surface/40 flex h-full flex-col items-center justify-center rounded-xl border border-dashed px-6 text-center">
+                <div className="bg-ex-elevated text-ex-muted mx-auto flex size-12 items-center justify-center rounded-full">
+                  <CalendarDays className="size-5" aria-hidden />
+                </div>
+                <p className="text-ex-primary mt-3 font-medium">
+                  {selectedDay.kind === "holiday"
+                    ? `Office closed${selectedDay.holidayName ? ` — ${selectedDay.holidayName}` : ""}`
+                    : "Weekend — no work scheduled"}
+                </p>
+                <p className="text-ex-muted mt-1 text-sm">
+                  {selectedDay.weekday}, {displayDate(whosOutDate)}. Nobody is expected at work, so
+                  there is no leave or availability to show.
                 </p>
               </div>
-            ) : overviewLoading ? (
-              <div className={cn("grid gap-3", DASHBOARD_PANEL_BODY)}>
-                {[0, 1, 2].map((item) => (
-                  <div
-                    key={item}
-                    className="border-ex-border bg-ex-surface h-full min-h-16 animate-pulse rounded-xl border"
-                  />
-                ))}
-              </div>
-            ) : onLeave.length === 0 ? (
-              <div
-                className={cn(
-                  "border-ex-border bg-ex-surface/40 flex flex-col items-center justify-center rounded-xl border border-dashed px-6 text-center",
-                  DASHBOARD_PANEL_BODY,
-                )}
-              >
+            ) : (
+              <div className="border-ex-border bg-ex-surface/40 flex h-full flex-col items-center justify-center rounded-xl border border-dashed px-6 text-center">
                 <div className="bg-ex-elevated text-ex-muted mx-auto flex size-12 items-center justify-center rounded-full text-xl">
                   ✓
                 </div>
                 <p className="text-ex-primary mt-3 font-medium">Everyone is available</p>
                 <p className="text-ex-muted mt-1 text-sm">
-                  No accepted leave records for{" "}
-                  {displayDate(canManageLeave ? leaveDate : formatIsoDate())}.
+                  No accepted leave records for {displayDate(whosOutDate)}.
                 </p>
               </div>
-            ) : (
-              <div className={cn(DASHBOARD_PANEL_BODY, "space-y-6 overflow-y-auto pr-1")}>
-                {birthdayLeaveEmployees.length > 0 ? (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-ex-primary font-semibold">Birthday leave</p>
-                        <p className="text-ex-muted text-sm">
-                          Employees celebrating their birthday
-                        </p>
-                      </div>
-                      <Badge variant="accent">{birthdayLeaveEmployees.length}</Badge>
-                    </div>
-                    <div className="divide-ex-border border-ex-border divide-y overflow-hidden rounded-xl border">
-                      {birthdayLeaveEmployees.map((employee) => (
-                        <LeaveEmployeeCard
-                          key={employee.id}
-                          employee={employee}
-                          birthday
-                          showDetails={canManageLeave}
-                        />
-                      ))}
-                    </div>
+            )
+          ) : (
+            <div className="space-y-5">
+              {birthdayLeaveEmployees.length > 0 ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-ex-primary text-sm font-semibold">Birthday leave</p>
+                    <Badge variant="accent">{birthdayLeaveEmployees.length}</Badge>
                   </div>
-                ) : null}
-
-                {otherLeaveEmployees.length > 0 ? (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-ex-primary font-semibold">
-                          {canManageLeave ? "Other leave" : "On leave today"}
-                        </p>
-                        <p className="text-ex-muted text-sm">
-                          {canManageLeave
-                            ? "Paid, sick, casual, and unpaid leave"
-                            : "Employees who are unavailable today"}
-                        </p>
-                      </div>
-                      <Badge variant="default">{otherLeaveEmployees.length}</Badge>
-                    </div>
-                    <div className="divide-ex-border border-ex-border divide-y overflow-hidden rounded-xl border">
-                      {otherLeaveEmployees.map((employee) => (
-                        <LeaveEmployeeCard
-                          key={employee.id}
-                          employee={employee}
-                          showDetails={canManageLeave}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {canManageLeave ? (
-          <Card className="flex h-full flex-col overflow-hidden">
-            <CardHeader className="bg-ex-surface/40 flex flex-col gap-4">
-              <div className="flex items-center gap-3">
-                <div className="bg-ex-chip-danger-bg text-ex-chip-danger-fg flex size-11 items-center justify-center rounded-xl">
-                  <AlertTriangle className="size-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <CardTitle>Absence</CardTitle>
-                  <p className="text-ex-muted mt-1 text-sm">
-                    Employees who have not punched in for {displayDate(leaveDate)}
-                  </p>
-                </div>
-              </div>
-              <div className="flex min-h-7 flex-wrap items-center gap-2">
-                {overviewLoading ? (
-                  <div className="bg-ex-surface h-6 w-24 animate-pulse rounded-full" />
-                ) : (
-                  <Badge variant={unapprovedNoPunch.length > 0 ? "danger" : "default"}>
-                    {unapprovedNoPunch.length} Absent
-                  </Badge>
-                )}
-              </div>
-            </CardHeader>
-            <CardContent className="flex flex-1 flex-col p-5">
-              {unapprovedAbsenceError ? (
-                <div className={cn("flex items-center", DASHBOARD_PANEL_BODY)}>
-                  <p className="border-ex-banner-danger-border bg-ex-banner-danger-bg text-ex-banner-danger-fg w-full rounded-lg border px-4 py-3 text-sm">
-                    {unapprovedAbsenceError}
-                  </p>
-                </div>
-              ) : overviewLoading ? (
-                <div className={cn("grid gap-3", DASHBOARD_PANEL_BODY)}>
-                  {[0, 1, 2].map((item) => (
-                    <div
-                      key={item}
-                      className="border-ex-border bg-ex-surface h-full min-h-16 animate-pulse rounded-xl border"
-                    />
-                  ))}
-                </div>
-              ) : unapprovedAbsence.length === 0 ? (
-                <div
-                  className={cn(
-                    "border-ex-border bg-ex-surface/40 flex flex-col items-center justify-center rounded-xl border border-dashed px-6 text-center",
-                    DASHBOARD_PANEL_BODY,
-                  )}
-                >
-                  <div className="bg-ex-elevated text-ex-muted mx-auto flex size-12 items-center justify-center rounded-full text-xl">
-                    ✓
-                  </div>
-                  <p className="text-ex-primary mt-3 font-medium">Everyone has punched in</p>
-                  <p className="text-ex-muted mt-1 text-sm">
-                    No missing punch-ins for {displayDate(leaveDate)}.
-                  </p>
-                </div>
-              ) : (
-                <div className={cn(DASHBOARD_PANEL_BODY, "overflow-y-auto pr-1")}>
                   <div className="divide-ex-border border-ex-border divide-y overflow-hidden rounded-xl border">
-                    {unapprovedAbsence.map((employee) => (
-                      <UnapprovedAbsenceEmployeeCard key={employee.id} employee={employee} />
+                    {birthdayLeaveEmployees.map((employee) => (
+                      <LeaveEmployeeCard
+                        key={employee.id}
+                        employee={employee}
+                        birthday
+                        showDetails={canManageLeave}
+                      />
                     ))}
                   </div>
                 </div>
-              )}
-            </CardContent>
-          </Card>
+              ) : null}
+
+              {otherLeaveEmployees.length > 0 ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-ex-primary text-sm font-semibold">
+                      {canManageLeave ? "Other leave" : "On leave"}
+                    </p>
+                    <Badge variant="default">{otherLeaveEmployees.length}</Badge>
+                  </div>
+                  <div className="divide-ex-border border-ex-border divide-y overflow-hidden rounded-xl border">
+                    {otherLeaveEmployees.map((employee) => (
+                      <LeaveEmployeeCard
+                        key={employee.id}
+                        employee={employee}
+                        showDetails={canManageLeave}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          )}
+        </div>
+
+        {totalEmployees > 0 && !overviewLoading && !onLeaveError && !selectedDay.nonWorking ? (
+          <div className="shrink-0">
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-ex-muted">Team availability</span>
+              <span className="text-ex-primary font-semibold tabular-nums">
+                {teamIn} of {totalEmployees} in
+              </span>
+            </div>
+            <div className="bg-ex-border mt-2 h-1.5 overflow-hidden rounded-full">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#2563eb] to-[#0ea5e9] transition-[width] duration-700"
+                style={{ width: `${teamAvailability}%` }}
+              />
+            </div>
+          </div>
         ) : null}
-        {isEmployeeDashboard ? (
-          <AttendanceWidget
-            className="flex h-full flex-col overflow-hidden"
+      </div>
+    </DashboardPanel>
+  );
+
+  const firstName = user?.name?.trim().split(/\s+/)[0] || "there";
+  const todayIso = formatIsoDate();
+  const presentToday = weekAttendance.counts[todayIso]?.present ?? 0;
+  const presentPercent = totalEmployees > 0 ? Math.round((presentToday / totalEmployees) * 100) : 0;
+  const halfDayCount = onLeave.filter(
+    (employee) => leaveDurationMeta(employee.duration).kind !== "full",
+  ).length;
+  const pendingApprovals =
+    hrSummary.summary.pendingLeave +
+    hrSummary.summary.pendingCancellations +
+    hrSummary.summary.pendingOvertime;
+  const absentNames = unapprovedAbsence.map((employee) => employee.employeeName);
+
+  const todayQuiet = todayStatus.nonWorking && presentToday === 0;
+
+  let headerSubtitle = formatLongDate();
+  if (todayQuiet && !todayAttendance?.hasPunchedIn) {
+    headerSubtitle +=
+      todayStatus.kind === "holiday"
+        ? ` · office closed${todayStatus.holidayName ? ` (${todayStatus.holidayName})` : ""}`
+        : " · weekend";
+  } else if (isEmployeeDashboard && canShowAttendance && !attendanceLoading) {
+    headerSubtitle += todayAttendance?.hasPunchedIn
+      ? ` · punched in at ${todayAttendance.punchIn}`
+      : " · not punched in yet";
+  } else if (canManageLeave && !weekAttendance.loading && totalEmployees > 0) {
+    headerSubtitle += ` · ${presentToday} of ${totalEmployees} employees present`;
+  }
+
+  return (
+    <div className="space-y-4">
+      <DashboardHeader
+        name={firstName}
+        subtitle={headerSubtitle}
+        actions={
+          isEmployeeDashboard ? (
+            <>
+              <HeaderActionLink
+                href="/complaints"
+                icon={<HelpCircle className="size-4" aria-hidden />}
+              >
+                Help Desk
+              </HeaderActionLink>
+            </>
+          ) : canManageLeave ? (
+            <>
+              <HeaderActionLink
+                href="/employee/new"
+                variant="primary"
+                icon={<Plus className="size-4" aria-hidden />}
+              >
+                Add employee
+              </HeaderActionLink>
+              <HeaderActionLink
+                href="/notifications/announcements"
+                icon={<Megaphone className="size-4" aria-hidden />}
+              >
+                Publish announcement
+              </HeaderActionLink>
+            </>
+          ) : null
+        }
+      />
+
+      <DashboardAnnouncements
+        loading={overviewLoading}
+        onLoadingChange={handleAnnouncementsLoadingChange}
+      />
+
+      {canManageLeave ? (
+        <section className="grid grid-cols-2 gap-4 lg:grid-cols-5" aria-label="Today at a glance">
+          <SummaryTile
+            href="/employee/attendance"
+            tone="blue"
+            icon={<Users className="size-4" />}
+            label="Present today"
+            value={todayQuiet ? "—" : presentToday}
+            valueSuffix={!todayQuiet && totalEmployees > 0 ? `/${totalEmployees}` : undefined}
+            chip={!todayQuiet && totalEmployees > 0 ? `${presentPercent}%` : undefined}
+            chipTone="teal"
+            progress={todayQuiet ? undefined : presentPercent}
+            hint={todayQuiet ? todayStatus.label : undefined}
+            loading={weekAttendance.loading || overviewLoading}
+          />
+          <SummaryTile
+            href="/leave/approvals"
+            tone="peach"
+            icon={<CalendarDays className="size-4" />}
+            label={leaveDate !== todayIso ? "On leave" : "On leave today"}
+            value={onLeave.length}
+            chip={halfDayCount > 0 ? `${halfDayCount} half day` : undefined}
+            chipTone="blue"
+            hint={
+              selectedDay.nonWorking && onLeave.length === 0
+                ? selectedDay.label
+                : `of ${totalEmployees} employees`
+            }
             loading={overviewLoading}
           />
-        ) : null}
-      </section>
-
-      {!isEmployeeDashboard ? (
-        <section className="max-w-xl">
-          <AttendanceWidget loading={overviewLoading} />
-          {/* <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle>Onboarding vs attrition</CardTitle>
-          </CardHeader>
-          <CardContent className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={headcountTrend} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="var(--ex-secondary)" stopOpacity={0.35} />
-                    <stop offset="100%" stopColor="var(--ex-secondary)" stopOpacity={0} />
-                  </linearGradient>
-                  <linearGradient id="g2" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="var(--ex-accent)" stopOpacity={0.35} />
-                    <stop offset="100%" stopColor="var(--ex-accent)" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--ex-border)" vertical={false} />
-                <XAxis dataKey="month" tickLine={false} axisLine={false} />
-                <YAxis tickLine={false} axisLine={false} width={32} />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: 12,
-                    borderColor: "var(--ex-border)",
-                    background: "var(--ex-elevated)",
-                  }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="onboarded"
-                  stroke="var(--ex-secondary)"
-                  fill="url(#g1)"
-                  strokeWidth={2}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="attrition"
-                  stroke="var(--ex-accent)"
-                  fill="url(#g2)"
-                  strokeWidth={2}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card> */}
-
-          {/* <Card>
-          <CardHeader>
-            <CardTitle>Leave mix (MTD)</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {leaveMix.map((row) => (
-              <div key={row.type} className="space-y-1">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-ex-muted">{row.type}</span>
-                  <span className="text-ex-primary font-medium tabular-nums">{row.value}</span>
-                </div>
-                <div className="bg-ex-surface h-2 overflow-hidden rounded-full">
-                  <div
-                    className="bg-ex-secondary h-full rounded-full"
-                    style={{ width: `${(row.value / leaveMax) * 100}%` }}
-                  />
-                </div>
-              </div>
-            ))}
-            <p className="text-ex-muted pt-2 text-xs">
-              Paid / sick / casual / unpaid flows include half-day and full-day with configurable
-              approval chains.
-            </p>
-          </CardContent>
-        </Card> */}
+          <SummaryTile
+            href="/employee/attendance"
+            tone="amber"
+            icon={<AlertTriangle className="size-4" />}
+            label={leaveDate !== todayIso ? "No punch-in" : "No punch-in today"}
+            value={unapprovedAbsence.length}
+            chip={unapprovedAbsence.length > 0 ? "Check now" : undefined}
+            chipTone="amber"
+            hint={
+              unapprovedAbsence.length === 0
+                ? selectedDay.nonWorking
+                  ? selectedDay.label
+                  : "Everyone has punched in"
+                : `${absentNames.slice(0, 2).join(", ")}${absentNames.length > 2 ? ` +${absentNames.length - 2}` : ""}`
+            }
+            loading={overviewLoading}
+          />
+          <SummaryTile
+            href="/leave/approvals"
+            tone="teal"
+            icon={<CheckCircle2 className="size-4" />}
+            label="Pending approvals"
+            value={pendingApprovals}
+            chip={pendingApprovals > 0 ? "Review" : undefined}
+            chipTone="blue"
+            hint={`${hrSummary.summary.pendingLeave} leave · ${hrSummary.summary.pendingOvertime} overtime${
+              hrSummary.summary.pendingCancellations > 0
+                ? ` · ${hrSummary.summary.pendingCancellations} cancel`
+                : ""
+            }`}
+            loading={hrSummary.loading}
+          />
+          <SummaryTile
+            href="/employee/expenses"
+            tone="rose"
+            icon={<Wallet className="size-4" />}
+            label="Expenses due"
+            value={formatCompactRupees(hrSummary.summary.expensesPendingAmount)}
+            chip={
+              hrSummary.summary.expensesPendingCount > 0
+                ? `${hrSummary.summary.expensesPendingCount} pending`
+                : undefined
+            }
+            chipTone="rose"
+            hint="This month"
+            loading={hrSummary.loading}
+          />
         </section>
       ) : null}
+
+      {isEmployeeDashboard ? (
+        <>
+          <section className="grid gap-4 lg:grid-cols-12 lg:items-stretch">
+            <AttendanceWidget className="h-full lg:col-span-7" loading={overviewLoading} />
+            <LeaveBalanceCard
+              className="lg:col-span-5"
+              balances={leaveSummary.balances}
+              loading={leaveSummary.loading}
+              error={leaveSummary.leaveError}
+            />
+          </section>
+
+          <section className="grid gap-4 lg:grid-cols-12 lg:items-stretch">
+            {whosOutCard}
+            <UpcomingEventsCard
+              className="lg:col-span-5"
+              holidays={upcomingHolidays}
+              holidaysLoading={holidaysLoading}
+              holidaysUsingFallback={holidaysUsingFallback}
+            />
+          </section>
+
+          <section className="grid gap-4 lg:grid-cols-12 lg:items-stretch">
+            <WeeklyHoursCard className="lg:col-span-7" />
+            <MyRequestsCard
+              className="lg:col-span-5"
+              applications={leaveSummary.applications}
+              overtime={leaveSummary.overtime}
+              loading={leaveSummary.loading}
+              error={leaveSummary.leaveError ?? leaveSummary.overtimeError}
+            />
+          </section>
+        </>
+      ) : (
+        <>
+          <section className="grid gap-4 lg:grid-cols-12 lg:items-stretch">
+            {whosOutCard}
+            <UpcomingEventsCard
+              className="lg:col-span-5"
+              holidays={upcomingHolidays}
+              holidaysLoading={holidaysLoading}
+              holidaysUsingFallback={holidaysUsingFallback}
+            />
+          </section>
+
+          {canManageLeave ? (
+            <section className="grid gap-4">
+              <AttendanceWeekCard
+                days={weekAttendance.days}
+                counts={weekAttendance.counts}
+                loading={weekAttendance.loading}
+                error={weekAttendance.error}
+                totalEmployees={totalEmployees}
+                holidayDates={officeClosedDates}
+                todayAbsent={todayAbsentCount}
+              />
+            </section>
+          ) : null}
+        </>
+      )}
       {/* <section>
         <Card>
           <CardHeader>

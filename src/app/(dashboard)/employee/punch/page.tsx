@@ -10,6 +10,7 @@ import { AbsenceExplanationPanel } from "@/components/attendance/absence-explana
 import { EarlyLeaveDialog } from "@/components/attendance/early-leave-dialog";
 import { PunchDesk, PunchDeskSkeleton } from "@/components/attendance/punch-desk";
 import { AccessDenied } from "@/components/ui/access-denied";
+import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
@@ -121,7 +122,12 @@ export default function PunchPage() {
 
   if (authLoading) {
     return (
-      <div className="w-full space-y-6" aria-busy aria-live="polite" aria-label="Loading punch desk">
+      <div
+        className="w-full space-y-6"
+        aria-busy
+        aria-live="polite"
+        aria-label="Loading punch desk"
+      >
         <div className="space-y-2">
           <Skeleton className="h-8 w-40 rounded-md" />
           <Skeleton className="h-4 w-72 max-w-full rounded-md" />
@@ -257,12 +263,11 @@ export default function PunchPage() {
                 <CardTitle className="text-base">Daily Update</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
-                <textarea
+                <Textarea
                   value={dailyUpdateDraft}
                   onChange={(e) => setDailyUpdateDraft(e.target.value)}
                   placeholder="Add completed work for this day"
                   rows={4}
-                  className="border-ex-border bg-ex-elevated w-full rounded-md border px-3 py-2 text-sm"
                   disabled={dailyUpdateSaving}
                 />
                 {dailyUpdateError ? (

@@ -12,7 +12,6 @@ import {
   TrendingUp,
 } from "lucide-react";
 
-import { WorkTimer } from "@/components/attendance/work-timer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -21,7 +20,7 @@ import {
   IDEAL_WORKING_HOURS,
   isHalfDayWorkMode,
 } from "@/lib/attendance/constants";
-import { formatDuration, parseDurationToMs } from "@/lib/attendance/time";
+import { formatDuration, formatDurationHms, parseDurationToMs } from "@/lib/attendance/time";
 import type { TodayAttendance } from "@/lib/attendance/client";
 import { cn } from "@/lib/utils";
 
@@ -33,7 +32,7 @@ export function PunchDeskSkeleton() {
       aria-live="polite"
       aria-label="Loading punch desk"
     >
-      <div className="from-teal-500/15 via-emerald-500/10 relative bg-gradient-to-br to-transparent px-6 pt-6 pb-8 sm:px-8 sm:pt-8 dark:from-teal-400/20 dark:via-emerald-500/10">
+      <div className="relative bg-[#f5f8fe] px-6 pt-6 pb-8 sm:px-8 sm:pt-8 dark:bg-[#0a1020]">
         <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-3">
             <Skeleton className="h-4 w-40 rounded-md" />
@@ -75,6 +74,59 @@ export function PunchDeskSkeleton() {
 }
 
 type PunchPhase = "idle" | "working" | "break" | "done";
+type HeroTheme = "blue" | "peach" | "teal";
+
+/** Sapphire and Peach palette for the hero banner. */
+const heroThemes: Record<
+  HeroTheme,
+  {
+    strip: string;
+    bar: string;
+    tile: string;
+    tileShadow: string;
+    timerText: string;
+    dot: string;
+    blobA: string;
+    blobB: string;
+  }
+> = {
+  blue: {
+    strip: "from-[#2563eb] to-[#0ea5e9]",
+    bar: "from-[#2563eb] to-[#0ea5e9]",
+    tile: "from-[#2563eb] to-[#0ea5e9]",
+    tileShadow: "shadow-[#2563eb]/30",
+    timerText: "text-[#1d4ed8] dark:text-sky-300",
+    dot: "bg-[#2563eb]",
+    blobA: "bg-[#bae6fd]/70 dark:bg-sky-500/15",
+    blobB: "bg-[#fed7aa]/60 dark:bg-orange-400/10",
+  },
+  peach: {
+    strip: "from-orange-400 to-amber-300",
+    bar: "from-orange-400 to-amber-300",
+    tile: "from-orange-400 to-amber-400",
+    tileShadow: "shadow-orange-400/30",
+    timerText: "text-[#9a3412] dark:text-orange-300",
+    dot: "bg-orange-500",
+    blobA: "bg-[#fed7aa]/70 dark:bg-orange-400/15",
+    blobB: "bg-[#fecdd3]/60 dark:bg-rose-400/10",
+  },
+  teal: {
+    strip: "from-teal-500 to-[#2dd4bf]",
+    bar: "from-[#0d9488] to-[#5eead4]",
+    tile: "from-teal-500 to-emerald-400",
+    tileShadow: "shadow-teal-500/30",
+    timerText: "text-[#115e59] dark:text-teal-300",
+    dot: "bg-teal-500",
+    blobA: "bg-[#99f6e4]/60 dark:bg-teal-400/15",
+    blobB: "bg-[#bae6fd]/60 dark:bg-sky-500/10",
+  },
+};
+
+function formatClock(date: Date): string {
+  return date
+    .toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true })
+    .toLowerCase();
+}
 type DayOutcome = "short" | "overtime" | "complete";
 
 function getGreeting(): string {
@@ -102,6 +154,7 @@ const phaseConfig: Record<
     title: string;
     subtitle: string;
     gradient: string;
+    theme: HeroTheme;
     icon: typeof Sun;
     iconClass: string;
   }
@@ -111,6 +164,7 @@ const phaseConfig: Record<
     subtitle: "Tap below to start your day — we’ll track your hours automatically.",
     gradient:
       "from-teal-500/15 via-emerald-500/10 to-transparent dark:from-teal-400/20 dark:via-emerald-500/10",
+    theme: "blue",
     icon: Sun,
     iconClass: "text-amber-500 dark:text-amber-400",
   },
@@ -118,6 +172,7 @@ const phaseConfig: Record<
     title: "You’re on the clock",
     subtitle: "Stay focused — your live timer is running below.",
     gradient: "from-teal-500/20 via-cyan-500/10 to-transparent dark:from-teal-400/25",
+    theme: "blue",
     icon: Sparkles,
     iconClass: "text-ex-secondary",
   },
@@ -125,6 +180,7 @@ const phaseConfig: Record<
     title: "Enjoy your break",
     subtitle: "Timer is paused. Hit “Back to work” when you’re ready.",
     gradient: "from-amber-500/15 via-orange-500/10 to-transparent dark:from-amber-400/20",
+    theme: "peach",
     icon: Coffee,
     iconClass: "text-amber-600 dark:text-amber-400",
   },
@@ -132,6 +188,7 @@ const phaseConfig: Record<
     title: "Day complete",
     subtitle: "Great work today — see you tomorrow!",
     gradient: "from-emerald-500/15 via-teal-500/10 to-transparent dark:from-emerald-400/20",
+    theme: "teal",
     icon: PartyPopper,
     iconClass: "text-emerald-600 dark:text-emerald-400",
   },
@@ -143,6 +200,7 @@ const doneOutcomeConfig: Record<
     title: string;
     subtitle: string;
     gradient: string;
+    theme: HeroTheme;
     icon: typeof Sun;
     iconClass: string;
     totalBorder: string;
@@ -152,6 +210,7 @@ const doneOutcomeConfig: Record<
     title: "Left early today",
     subtitle: "You punched out before completing your 8-hour work target.",
     gradient: "from-amber-500/15 via-orange-500/10 to-transparent dark:from-amber-400/20",
+    theme: "peach",
     icon: LogOut,
     iconClass: "text-amber-600 dark:text-amber-400",
     totalBorder: "border-amber-300/60 dark:border-amber-700/50",
@@ -160,6 +219,7 @@ const doneOutcomeConfig: Record<
     title: "Day complete — overtime",
     subtitle: "You went beyond your 8-hour work target today. Nice effort!",
     gradient: "from-emerald-500/15 via-teal-500/10 to-transparent dark:from-emerald-400/20",
+    theme: "teal",
     icon: TrendingUp,
     iconClass: "text-emerald-600 dark:text-emerald-400",
     totalBorder: "border-emerald-300/50 dark:border-emerald-700/40",
@@ -168,6 +228,7 @@ const doneOutcomeConfig: Record<
     title: "Day complete",
     subtitle: "Great work today — see you tomorrow!",
     gradient: "from-emerald-500/15 via-teal-500/10 to-transparent dark:from-emerald-400/20",
+    theme: "teal",
     icon: PartyPopper,
     iconClass: "text-emerald-600 dark:text-emerald-400",
     totalBorder: "border-ex-border",
@@ -281,8 +342,6 @@ export function PunchDesk({
   const shortfallAmount = parseShortfallAmount(today?.overtime);
   const config =
     phase === "done" && dayOutcome ? doneOutcomeConfig[dayOutcome] : phaseConfig[phase];
-  const doneTotalBorder =
-    phase === "done" && dayOutcome ? doneOutcomeConfig[dayOutcome].totalBorder : undefined;
   const PhaseIcon = config.icon;
   const firstName = userName?.split(" ")[0] ?? "there";
 
@@ -302,32 +361,56 @@ export function PunchDesk({
     liveBreakUsedMs ??
     parseDurationToMs(today?.totalBreakTime ?? "") + (onBreak ? liveBreakSessionMs : 0);
 
+  const theme = heroThemes[config.theme];
+  const goalMs = workGoalHours * 60 * 60 * 1000;
+  const breakAllowanceHours = today?.idealBreakHours ?? IDEAL_BREAK_HOURS;
+  const breakAllowanceMs = breakAllowanceHours * 60 * 60 * 1000;
+  const workPct = goalMs > 0 ? Math.min(100, (liveWorkedMs / goalMs) * 100) : 0;
+  const breakPct = breakAllowanceMs > 0 ? Math.min(100, (breakUsedMs / breakAllowanceMs) * 100) : 0;
+  const remainingMs = Math.max(0, goalMs - liveWorkedMs);
+  const barPct = phase === "break" ? breakPct : workPct;
+  const showTimeline = phase === "working" || phase === "break" || phase === "done";
+  const now = new Date();
+  const estimatedOut =
+    phase === "working" && remainingMs > 0
+      ? formatClock(new Date(now.getTime() + remainingMs))
+      : "";
+
   if (loading && !today) {
     return <PunchDeskSkeleton />;
   }
 
   return (
     <div className="border-ex-border bg-ex-elevated overflow-hidden rounded-2xl border shadow-sm dark:shadow-none">
-      <div
-        className={cn("relative bg-gradient-to-br px-6 pt-6 pb-8 sm:px-8 sm:pt-8", config.gradient)}
-      >
-        <div className="bg-ex-secondary/10 pointer-events-none absolute -top-8 -right-8 size-40 rounded-full blur-3xl" />
-        <div className="bg-ex-accent/10 pointer-events-none absolute -bottom-12 -left-8 size-32 rounded-full blur-2xl" />
+      <div className="relative overflow-hidden bg-[#f5f8fe] px-6 pt-7 pb-6 sm:px-8 sm:pt-8 dark:bg-[#0a1020]">
+        <div
+          className={cn(
+            "pointer-events-none absolute -top-10 -right-10 size-48 rounded-full blur-3xl",
+            theme.blobB,
+          )}
+        />
+        <div
+          className={cn(
+            "pointer-events-none absolute -bottom-16 -left-10 size-44 rounded-full blur-3xl",
+            theme.blobA,
+          )}
+        />
 
-        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           <div className="space-y-3">
             <p className="text-ex-muted text-sm font-medium">
-              {getGreeting()}, <span className="text-ex-primary">{firstName}</span>
+              {getGreeting()}, <span className="text-ex-primary font-semibold">{firstName}</span>
             </p>
             <div className="flex items-start gap-3">
               <div
                 className={cn(
-                  "bg-ex-elevated ring-ex-border flex size-12 shrink-0 items-center justify-center rounded-2xl shadow-sm ring-1",
-                  phase === "working" && "animate-pulse",
-                  phase === "break" && "animate-pulse",
+                  "flex size-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br text-white shadow-lg",
+                  theme.tile,
+                  theme.tileShadow,
+                  (phase === "working" || phase === "break") && "animate-pulse",
                 )}
               >
-                <PhaseIcon className={cn("size-6", config.iconClass)} aria-hidden />
+                <PhaseIcon className="size-6" aria-hidden />
               </div>
               <div>
                 <h2 className="text-ex-primary text-xl font-bold tracking-tight sm:text-2xl">
@@ -364,48 +447,73 @@ export function PunchDesk({
 
           {loading ? (
             <div
-              className="flex h-40 flex-col items-center justify-center gap-3 lg:w-48"
+              className="flex flex-col items-end gap-2 lg:w-64"
               aria-busy
               aria-label="Refreshing attendance"
             >
-              <Skeleton className="size-40 rounded-full" />
-              <Skeleton className="h-3 w-20 rounded-md" />
+              <Skeleton className="h-10 w-56 rounded-md" />
+              <Skeleton className="h-3 w-36 rounded-md" />
             </div>
           ) : phase === "break" ? (
-            <WorkTimer
-              workedMs={liveBreakSessionMs}
-              progressMs={breakUsedMs}
-              showProgress
-              mode="break"
-              label="Break Time"
-              breakAllowanceHours={today?.idealBreakHours ?? IDEAL_BREAK_HOURS}
-            />
+            <div className="lg:text-right">
+              <p className="text-ex-muted text-[11px] font-semibold tracking-wider uppercase">
+                On Break
+              </p>
+              <p
+                className={cn(
+                  "mt-1 font-mono text-4xl font-semibold tabular-nums sm:text-5xl",
+                  theme.timerText,
+                )}
+              >
+                {formatDurationHms(liveBreakSessionMs)}
+              </p>
+              <p className="text-ex-muted mt-1 text-sm">
+                {formatDuration(breakUsedMs)} of {breakAllowanceHours}h break used
+              </p>
+            </div>
           ) : phase === "working" ? (
-            <WorkTimer
-              workedMs={liveWorkedMs}
-              showProgress
-              idealHours={workGoalHours}
-            />
+            <div className="lg:text-right">
+              <p className="text-ex-muted text-[11px] font-semibold tracking-wider uppercase">
+                Worked Today
+              </p>
+              <p
+                className={cn(
+                  "mt-1 font-mono text-4xl font-semibold tabular-nums sm:text-5xl",
+                  theme.timerText,
+                )}
+              >
+                {formatDurationHms(liveWorkedMs)}
+              </p>
+              <p className="text-ex-muted mt-1 flex items-center gap-2 text-sm lg:justify-end">
+                <span className="relative flex size-2">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-[#0ea5e9] opacity-60" />
+                  <span className="relative inline-flex size-2 rounded-full bg-[#0ea5e9]" />
+                </span>
+                {remainingMs > 0
+                  ? `${formatDuration(remainingMs)} work left`
+                  : `${workGoalHours}h work done`}
+              </p>
+            </div>
           ) : phase === "done" ? (
-            <div
-              className={cn(
-                "bg-ex-elevated/90 flex flex-col items-center rounded-2xl border px-6 py-5 text-center shadow-sm backdrop-blur-sm",
-                doneTotalBorder ?? "border-ex-border",
-              )}
-            >
-              <p className="text-ex-muted text-xs font-semibold tracking-wider uppercase">
+            <div className="lg:text-right">
+              <p className="text-ex-muted text-[11px] font-semibold tracking-wider uppercase">
                 Today&apos;s Total
               </p>
-              <p className="text-ex-primary mt-1 font-mono text-3xl font-bold tabular-nums">
+              <p
+                className={cn(
+                  "mt-1 font-mono text-4xl font-semibold tabular-nums sm:text-5xl",
+                  theme.timerText,
+                )}
+              >
                 {today?.workingHours ?? "—"}
               </p>
               {dayOutcome === "short" && shortfallAmount ? (
-                <p className="mt-2 text-sm font-medium text-amber-600 dark:text-amber-400">
+                <p className="mt-1 text-sm font-medium text-orange-700 dark:text-orange-300">
                   {shortfallAmount} Short of {workGoalHours}h
                 </p>
               ) : null}
               {dayOutcome === "overtime" && today?.overtime && today.overtime !== "—" ? (
-                <p className="mt-2 text-sm font-medium text-emerald-600 dark:text-emerald-400">
+                <p className="mt-1 text-sm font-medium text-teal-700 dark:text-teal-300">
                   +{today.overtime} Overtime
                 </p>
               ) : null}
@@ -413,14 +521,77 @@ export function PunchDesk({
           ) : (
             <div className="hidden items-center justify-center lg:flex lg:w-40">
               <div className="relative">
-                <div className="bg-ex-secondary/20 absolute inset-0 animate-ping rounded-full" />
-                <div className="border-ex-secondary/40 bg-ex-elevated/80 relative flex size-24 items-center justify-center rounded-full border-2 border-dashed">
-                  <Timer className="text-ex-secondary/60 size-10" aria-hidden />
+                <div className="absolute inset-0 animate-ping rounded-full bg-[#2563eb]/15" />
+                <div className="relative flex size-24 items-center justify-center rounded-full border-2 border-dashed border-[#2563eb]/40 bg-white/70 dark:bg-white/5">
+                  <Timer className="size-10 text-[#2563eb] dark:text-sky-300" aria-hidden />
                 </div>
               </div>
             </div>
           )}
         </div>
+
+        {showTimeline && !loading ? (
+          <div className="relative mt-8">
+            <div className="relative">
+              {phase === "working" ? (
+                <div
+                  className="absolute -top-7 -translate-x-1/2 whitespace-nowrap"
+                  style={{ left: `clamp(8%, ${barPct}%, 92%)` }}
+                >
+                  <span className="rounded-full bg-[#2563eb] px-2 py-0.5 text-[11px] font-medium text-white shadow-sm">
+                    Now {formatClock(now)}
+                  </span>
+                </div>
+              ) : null}
+              <div className="h-2.5 overflow-hidden rounded-full bg-[#dbe7fb] dark:bg-white/10">
+                <div
+                  className={cn(
+                    "h-full rounded-full bg-gradient-to-r transition-[width] duration-1000 ease-out",
+                    theme.bar,
+                  )}
+                  style={{ width: `${barPct}%` }}
+                />
+              </div>
+              {phase !== "done" ? (
+                <span
+                  className={cn(
+                    "absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow dark:border-[#0a1020]",
+                    theme.dot,
+                  )}
+                  style={{ left: `${barPct}%` }}
+                />
+              ) : null}
+            </div>
+
+            <div className="text-ex-muted mt-2 flex items-center justify-between text-xs">
+              <span>{today?.punchIn ? `In ${today.punchIn}` : "In —"}</span>
+              <span className="font-medium">
+                {phase === "break"
+                  ? `${Math.round(breakPct)}% of ${breakAllowanceHours}h break`
+                  : `${Math.round(workPct)}% of ${workGoalHours}h goal`}
+              </span>
+              <span>
+                {phase === "done" && today?.punchOut
+                  ? `Out ${today.punchOut}`
+                  : estimatedOut
+                    ? `Out ≈ ${estimatedOut}`
+                    : "Out —"}
+              </span>
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              <span className="rounded-full bg-[#bae6fd]/60 px-3 py-1 text-xs font-medium text-[#0369a1] dark:bg-sky-400/15 dark:text-sky-200">
+                Punched in {today?.punchIn || "—"}
+              </span>
+              <span className="rounded-full bg-[#fed7aa]/70 px-3 py-1 text-xs font-medium text-[#9a3412] dark:bg-orange-400/15 dark:text-orange-200">
+                Break {formatDuration(breakUsedMs)}
+              </span>
+              <span className="rounded-full bg-[#99f6e4]/50 px-3 py-1 text-xs font-medium text-[#115e59] dark:bg-teal-400/15 dark:text-teal-200">
+                Goal {workGoalHours}h
+              </span>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div className="border-ex-border bg-ex-elevated space-y-4 border-t p-4 sm:p-6">

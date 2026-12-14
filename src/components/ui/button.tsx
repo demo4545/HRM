@@ -12,13 +12,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       ref={ref}
       className={cn(
         "focus-visible:ring-ex-ring focus-visible:ring-offset-ex-bg inline-flex items-center justify-center gap-2 rounded-lg font-medium transition focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50",
-        variant === "primary" && "bg-ex-secondary text-white hover:brightness-95",
+        variant === "primary" && "ex-brand-gradient text-white hover:brightness-110",
         variant === "secondary" &&
-          "border-ex-border bg-ex-elevated text-ex-primary hover:bg-ex-surface border",
+          "border-ex-border bg-ex-elevated/70 text-ex-primary hover:bg-ex-elevated border",
         variant === "accent" &&
           "bg-ex-accent/15 text-ex-accent hover:bg-ex-accent/25 dark:bg-ex-accent/20 dark:text-ex-accent",
         variant === "ghost" && "hover:bg-ex-surface text-ex-primary bg-transparent",
-        variant === "outline" && "border-ex-border bg-ex-elevated hover:bg-ex-surface border",
+        variant === "outline" && "border-ex-border bg-ex-elevated/70 hover:bg-ex-elevated border",
         variant === "danger" &&
           "bg-rose-600 text-white hover:bg-rose-700 dark:bg-rose-600 dark:hover:bg-rose-500",
         size === "sm" && "h-8 px-3 text-sm",
