@@ -119,7 +119,7 @@ function HeaderProfileAvatar({
       {open ? (
         <div
           role="menu"
-          className="border-ex-border bg-ex-elevated absolute top-full right-0 z-50 mt-2 min-w-48 overflow-hidden rounded-lg border py-1 shadow-lg"
+          className="ex-glass-dense absolute top-full right-0 z-50 mt-2 min-w-48 overflow-hidden rounded-lg border py-1"
         >
           <Link
             href="/employee/profile"
@@ -165,7 +165,7 @@ export function AppHeader() {
   const unreadCount = notifications?.unreadCount ?? 0;
 
   return (
-    <header className="border-ex-border bg-ex-elevated/90 sticky top-0 z-40 flex h-16 items-center gap-3 border-b px-4 backdrop-blur-md lg:px-6">
+    <header className="ex-glass-bar sticky top-0 z-40 flex h-16 items-center gap-3 border-b px-4 lg:px-6">
       <div className="flex items-center gap-2 lg:hidden">
         <MobileDrawer />
       </div>
@@ -173,7 +173,7 @@ export function AppHeader() {
         <ThemeToggle />
         <Link
           href="/notifications"
-          className="border-ex-border bg-ex-elevated text-ex-primary hover:bg-ex-surface relative inline-flex h-10 w-10 items-center justify-center rounded-lg border shadow-sm transition"
+          className="border-ex-border bg-ex-elevated/70 text-ex-primary hover:bg-ex-elevated relative inline-flex h-10 w-10 items-center justify-center rounded-lg border shadow-sm transition"
           aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ""}`}
         >
           <Bell className="size-4" />

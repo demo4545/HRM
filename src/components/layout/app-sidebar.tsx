@@ -81,8 +81,8 @@ function NavGroup({
         className={cn(
           "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition",
           pathname === item.href
-            ? "bg-ex-secondary text-white shadow-sm"
-            : "text-ex-muted hover:bg-ex-surface hover:text-ex-primary",
+            ? "bg-ex-secondary/12 text-ex-secondary ring-ex-secondary/25 font-semibold ring-1"
+            : "text-ex-muted hover:bg-ex-secondary/8 hover:text-ex-primary",
         )}
       >
         <Icon className="size-4 shrink-0 opacity-90" />
@@ -102,8 +102,8 @@ function NavGroup({
         className={cn(
           "flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition",
           active
-            ? "bg-ex-surface text-ex-primary"
-            : "text-ex-muted hover:bg-ex-surface hover:text-ex-primary",
+            ? "bg-ex-secondary/10 text-ex-primary"
+            : "text-ex-muted hover:bg-ex-secondary/8 hover:text-ex-primary",
         )}
       >
         <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
@@ -129,7 +129,7 @@ function NavGroup({
                   "flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm transition",
                   childActive
                     ? "bg-ex-secondary/12 text-ex-secondary font-medium"
-                    : "text-ex-muted hover:bg-ex-surface hover:text-ex-primary",
+                    : "text-ex-muted hover:bg-ex-secondary/8 hover:text-ex-primary",
                 )}
               >
                 <span>{child.label}</span>
@@ -145,7 +145,7 @@ function NavGroup({
 
 export function AppSidebar() {
   return (
-    <aside className="border-ex-border bg-ex-elevated fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r lg:flex">
+    <aside className="ex-glass-bar fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r lg:flex">
       <SidebarBrand />
       <NavLinks />
     </aside>
@@ -202,7 +202,7 @@ export function MobileDrawer() {
                 aria-label="Close menu backdrop"
                 onClick={close}
               />
-              <div className="border-ex-border bg-ex-elevated absolute inset-0 flex w-full flex-col">
+              <div className="ex-glass-dense absolute inset-0 flex w-full flex-col">
                 <div className="border-ex-border flex items-center justify-between border-b px-3 py-3">
                   <SidebarBrand compact onNavigate={close} />
                   <ButtonIcon onClick={close} label="Close menu">
@@ -255,7 +255,7 @@ function ButtonIcon({
       type="button"
       onClick={onClick}
       aria-label={label}
-      className="border-ex-border bg-ex-elevated text-ex-primary hover:bg-ex-surface inline-flex h-10 w-10 items-center justify-center rounded-lg border shadow-sm"
+      className="border-ex-border bg-ex-elevated/70 text-ex-primary hover:bg-ex-elevated inline-flex h-10 w-10 items-center justify-center rounded-lg border shadow-sm"
     >
       {children}
     </button>

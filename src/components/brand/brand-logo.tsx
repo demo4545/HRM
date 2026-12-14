@@ -33,7 +33,8 @@ export function BrandLogo({ size = "md", className }: BrandLogoProps) {
   return (
     <div
       className={cn(
-        "ring-ex-border relative shrink-0 overflow-hidden bg-white ring-1",
+        "relative shrink-0 overflow-hidden border border-blue-200 bg-blue-100 text-blue-700 shadow-sm",
+        "dark:border-blue-400/20 dark:bg-blue-500/20 dark:text-blue-300",
         config.box,
         className,
       )}
@@ -50,7 +51,7 @@ export function BrandLogo({ size = "md", className }: BrandLogoProps) {
       ) : (
         <span
           className={cn(
-            "text-ex-primary absolute inset-0 flex items-center justify-center font-semibold",
+            "absolute inset-0 flex items-center justify-center font-bold text-current",
             config.text,
           )}
           aria-label={name}
