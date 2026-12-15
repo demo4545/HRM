@@ -2,95 +2,115 @@
 
 import { useEffect, useMemo, useState } from "react";
 
-import { getCurrentWeekDays, monthsCovered } from "@/components/dashboard/week-utils";
+import { getWeekDays } from "@/components/dashboard/week-utils";
 import { readResponseJson } from "@/lib/api/read-response-json";
 import { toUserFacingFetchError } from "@/lib/api/user-facing-error";
-import { WORKING_STATUS } from "@/lib/attendance/constants";
-import { normalizeSheetDate } from "@/lib/attendance/time";
 
-export type WeekDayCounts = { present: number; onLeave: number };
-
-type AllAttendanceRecord = {
-  date: string;
-  status: string;
-  punchIn: string;
+export type WeekDayCounts = {
+  present: number;
+  onLeave: number;
+  absent: number;
+  /** True for working days that have started; false for future days, weekends and holidays. */
+  evaluated: boolean;
+  nonWorking: "weekend" | "holiday" | null;
 };
 
-const CACHE_TTL_MS = 2 * 60 * 1000;
-const weekCache = new Map<string, { expiresAt: number; value: Record<string, WeekDayCounts> }>();
+type WeekData = { counts: Record<string, WeekDayCounts>; totalEmployees: number };
 
-async function loadWeekCounts(
-  months: Array<{ year: number; month: number }>,
-): Promise<Record<string, WeekDayCounts>> {
-  const cacheKey = months.map((item) => `${item.year}-${item.month}`).join("|");
-  const cached = weekCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) return cached.value;
+type ApiDay = WeekDayCounts & { date: string };
 
-  const groups = await Promise.all(
-    months.map(({ year, month }) =>
-      fetch(`/api/attendance?scope=all&year=${year}&month=${month}`, { cache: "no-store" }).then(
-        async (response) => {
-          const data = await readResponseJson<{
-            success?: boolean;
-            message?: string;
-            records?: AllAttendanceRecord[];
-          }>(response, "fetch");
-          if (!response.ok || !data.success) {
-            throw new Error(data.message ?? "Failed to load attendance");
-          }
-          return data.records ?? [];
-        },
-      ),
-    ),
-  );
+const CACHE_TTL_MS = 60 * 1000;
+const weekCache = new Map<string, { expiresAt: number; value: WeekData }>();
+const weekRequests = new Map<string, Promise<WeekData>>();
 
-  const counts: Record<string, WeekDayCounts> = {};
-  for (const record of groups.flat()) {
-    const iso = normalizeSheetDate(record.date);
-    if (!iso) continue;
-    const entry = (counts[iso] ??= { present: 0, onLeave: 0 });
-    if (record.status?.trim() === WORKING_STATUS.ON_LEAVE && !record.punchIn?.trim()) {
-      entry.onLeave += 1;
-    } else if (record.punchIn?.trim()) {
-      entry.present += 1;
-    }
-  }
+/** One request per week, shared by every card that asks for it (the greeting, tile and chart). */
+function loadWeek(mondayIso: string): Promise<WeekData> {
+  const cached = weekCache.get(mondayIso);
+  if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.value);
 
-  weekCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, value: counts });
-  return counts;
+  const pending = weekRequests.get(mondayIso);
+  if (pending) return pending;
+
+  const request = fetch(`/api/dashboard/week-attendance?date=${encodeURIComponent(mondayIso)}`, {
+    cache: "no-store",
+  })
+    .then(async (response) => {
+      const data = await readResponseJson<{
+        success?: boolean;
+        message?: string;
+        days?: ApiDay[];
+        totalEmployees?: number;
+      }>(response, "fetch");
+      if (!response.ok || !data.success) {
+        throw new Error(data.message ?? "Failed to load attendance");
+      }
+
+      const counts: Record<string, WeekDayCounts> = {};
+      for (const day of data.days ?? []) {
+        counts[day.date] = {
+          present: day.present,
+          onLeave: day.onLeave,
+          absent: day.absent,
+          evaluated: day.evaluated,
+          nonWorking: day.nonWorking,
+        };
+      }
+      const value = { counts, totalEmployees: data.totalEmployees ?? 0 };
+      weekCache.set(mondayIso, { expiresAt: Date.now() + CACHE_TTL_MS, value });
+      return value;
+    })
+    .finally(() => {
+      weekRequests.delete(mondayIso);
+    });
+
+  weekRequests.set(mondayIso, request);
+  return request;
 }
 
 /**
- * Present / on-leave head-counts per day for the current week (HR / Admin only).
- * Shared by the Attendance This Week chart, the Present Today tile and the greeting.
+ * Present / on-leave / absent head-counts for Monday–Friday of the week containing
+ * `anchorIso` (default: today). HR / Admin only.
+ *
+ * The numbers come from the same sources as the Who's Out card and the No punch-in tile,
+ * so any day shows identical figures everywhere on the dashboard.
  */
-export function useWeekAttendance(enabled: boolean) {
-  const days = useMemo(() => getCurrentWeekDays(5), []);
-  const [counts, setCounts] = useState<Record<string, WeekDayCounts>>({});
-  const [loading, setLoading] = useState(enabled);
-  const [error, setError] = useState<string | null>(null);
+export function useWeekAttendance(enabled: boolean, anchorIso?: string) {
+  const days = useMemo(() => getWeekDays(5, anchorIso), [anchorIso]);
+  const weekKey = days[0]?.iso ?? "";
+  const [state, setState] = useState<(WeekData & { key: string; error: string | null }) | null>(
+    null,
+  );
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !weekKey) return;
     let cancelled = false;
 
-    loadWeekCounts(monthsCovered(days))
+    loadWeek(weekKey)
       .then((value) => {
-        if (cancelled) return;
-        setCounts(value);
-        setError(null);
+        if (!cancelled) setState({ ...value, key: weekKey, error: null });
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(toUserFacingFetchError(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setState({
+            counts: {},
+            totalEmployees: 0,
+            key: weekKey,
+            error: toUserFacingFetchError(err),
+          });
+        }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [enabled, days]);
+  }, [enabled, weekKey]);
 
-  return { days, counts, loading, error };
+  const ready = state?.key === weekKey;
+  return {
+    days,
+    counts: ready ? state.counts : ({} as Record<string, WeekDayCounts>),
+    totalEmployees: ready ? state.totalEmployees : 0,
+    loading: enabled && !ready,
+    error: ready ? state.error : null,
+  };
 }

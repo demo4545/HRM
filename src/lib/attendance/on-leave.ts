@@ -197,3 +197,5 @@ export async function listEmployeesOnLeave(
   const value = await request;
   return filterEmployeesForDashboardView(value, dateIso, now);
 }
+
+export { applicationDateIso, listActiveEmployeesForLeaveTracking };
