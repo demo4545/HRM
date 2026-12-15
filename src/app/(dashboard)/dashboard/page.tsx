@@ -2,16 +2,7 @@
 
 import { readResponseJson } from "@/lib/api/read-response-json";
 import Link from "next/link";
-import {
-  AlertTriangle,
-  CalendarDays,
-  CheckCircle2,
-  HelpCircle,
-  Megaphone,
-  Plus,
-  Users,
-  Wallet,
-} from "lucide-react";
+import { AlertTriangle, CalendarDays, CheckCircle2, Users, Wallet } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 // import {
 //   Area,
@@ -25,13 +16,10 @@ import { useCallback, useEffect, useState } from "react";
 import { AttendanceWidget } from "@/components/attendance/attendance-widget";
 import { AttendanceWeekCard } from "@/components/dashboard/attendance-week-card";
 import { DashboardAnnouncements } from "@/components/dashboard/dashboard-announcements";
-import {
-  DashboardHeader,
-  formatLongDate,
-  HeaderActionLink,
-} from "@/components/dashboard/dashboard-header";
+import { DashboardHeader, formatLongDate } from "@/components/dashboard/dashboard-header";
 import { DASHBOARD_PANEL_BODY, DashboardPanel } from "@/components/dashboard/dashboard-panel";
 import { SummaryTile } from "@/components/dashboard/summary-tile";
+import { findClosedHoliday, isWeekendIso } from "@/components/dashboard/week-utils";
 import { LeaveBalanceCard } from "@/components/dashboard/leave-balance-card";
 import { MyRequestsCard } from "@/components/dashboard/my-requests-card";
 import { UpcomingEventsCard } from "@/components/dashboard/upcoming-events-card";
@@ -47,7 +35,6 @@ import { parseLeaveDisplayDate } from "@/lib/attendance/leave-range-display";
 import { formatIsoDate } from "@/lib/attendance/time";
 import { COMPANY_HOLIDAYS_2026, type CompanyHoliday } from "@/lib/company-holidays";
 import { toUserFacingFetchError } from "@/lib/api/user-facing-error";
-import { getDayStatus } from "@/lib/dashboard/day-status";
 import { useHrSummary } from "@/hooks/use-hr-summary";
 import { useMyLeaveSummary } from "@/hooks/use-my-leave-summary";
 import { useWeekAttendance } from "@/hooks/use-week-attendance";
@@ -236,16 +223,40 @@ function LeaveEmployeeCard({
   );
 }
 
+/** HR only: someone who has not punched in and has no approved leave that day. */
+function AbsentEmployeeRow({ employee }: { employee: UnapprovedAbsenceEmployee }) {
+  return (
+    <div className="flex items-center gap-3 px-4 py-3.5">
+      <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-rose-500/15 text-xs font-bold text-rose-700 dark:text-rose-300">
+        {employeeInitials(employee.employeeName)}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-ex-primary truncate text-sm font-semibold">{employee.employeeName}</p>
+        <p className="text-ex-muted mt-0.5 truncate text-xs">
+          {employee.reasonLabel} · {displayDate(employee.date)}
+        </p>
+      </div>
+      <span className="bg-ex-chip-danger-bg text-ex-chip-danger-fg ring-ex-chip-danger-border/60 inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-[11px] font-semibold tracking-wide ring-1">
+        Absent
+      </span>
+    </div>
+  );
+}
+
 export default function DashboardPage() {
   const { user } = useAuth();
   const canManageLeave = user ? canManageEmployees(user.role) : false;
   const isEmployeeDashboard = user?.role === ROLES.EMPLOYEE || user?.role === ROLES.INTERN;
   const canShowAttendance = Boolean(user && roleCanPunchInOut(user.role));
   const { today: todayAttendance, loading: attendanceLoading } = useTodayAttendance();
-  const weekAttendance = useWeekAttendance(canManageLeave);
   const hrSummary = useHrSummary(canManageLeave);
   const leaveSummary = useMyLeaveSummary(isEmployeeDashboard);
   const [leaveDate, setLeaveDate] = useState(formatIsoDate());
+  const todayIso = formatIsoDate();
+  // Both read the same weekly summary: `weekToday` feeds the greeting and the Present tile,
+  // `weekChart` follows the date picked in Who's Out, so the cards always agree.
+  const weekToday = useWeekAttendance(canManageLeave, todayIso);
+  const weekChart = useWeekAttendance(canManageLeave, leaveDate);
   const [onLeave, setOnLeave] = useState<OnLeaveEmployee[]>([]);
   const [totalEmployees, setTotalEmployees] = useState(0);
   const [onLeaveLoading, setOnLeaveLoading] = useState(true);
@@ -410,22 +421,31 @@ export default function DashboardPage() {
     };
   }, [holidayYear]);
 
-  // Company "leave" holidays = office closed. date → holiday name.
-  const officeClosedByDate = new Map(
-    companyHolidays
-      .filter((holiday) => holiday.type === "leave")
-      .map((holiday) => [holiday.date, holiday.name] as const),
+  const officeClosedDates = new Set(
+    companyHolidays.filter((holiday) => holiday.type === "leave").map((holiday) => holiday.date),
   );
-  const officeClosedDates = new Set(officeClosedByDate.keys());
-  const todayAbsentCount = leaveDate === formatIsoDate() ? unapprovedAbsence.length : 0;
 
   const whosOutDate = canManageLeave ? leaveDate : formatIsoDate();
-  // Weekends and office-closed holidays: nobody is expected at work, so "Everyone is
-  // available" and the availability bar would be misleading there.
-  const selectedDay = getDayStatus(whosOutDate, officeClosedByDate);
-  const todayStatus = getDayStatus(formatIsoDate(), officeClosedByDate);
-  const teamIn = Math.max(0, totalEmployees - onLeave.length);
+  const closedHoliday = findClosedHoliday(whosOutDate, companyHolidays);
+  // Weekends and office-closed holidays are not working days: nobody is "available" or "out".
+  const nonWorkingDay = isWeekendIso(whosOutDate) || Boolean(closedHoliday);
+  const nonWorkingTitle = closedHoliday
+    ? `Holiday — ${closedHoliday.name}`
+    : "Weekend — office is closed";
+  // Absent = no punch-in and no approved leave on the selected date. Same list as the
+  // "No punch-in" tile, and the same rule as the Attendance This Week chart.
+  const absentEmployees =
+    canManageLeave && unapprovedAbsenceFetchedDate === leaveDate ? unapprovedAbsence : [];
+  const teamIn = Math.max(0, totalEmployees - onLeave.length - absentEmployees.length);
   const teamAvailability = totalEmployees > 0 ? (teamIn / totalEmployees) * 100 : 100;
+
+  // Used by the date picker and by the weekly chart (click a day), so both stay in step.
+  const handleSelectDate = (iso: string) => {
+    if (!iso || iso === leaveDate) return;
+    setOnLeaveLoading(true);
+    setUnapprovedAbsenceFetchedDate(null);
+    setLeaveDate(iso);
+  };
 
   const whosOutCard = (
     <DashboardPanel
@@ -434,9 +454,11 @@ export default function DashboardPage() {
       iconClassName="bg-ex-chip-warning-bg text-ex-chip-warning-fg"
       title={canManageLeave && leaveDate !== formatIsoDate() ? "Who’s Out" : "Who’s Out Today"}
       subtitle={
-        selectedDay.nonWorking
-          ? `${selectedDay.label} · ${displayDate(whosOutDate)}`
-          : `Approved leave for ${displayDate(whosOutDate)}`
+        nonWorkingDay && onLeave.length === 0 && absentEmployees.length === 0
+          ? `${closedHoliday ? "Company holiday" : "Weekly off"} · ${displayDate(whosOutDate)}`
+          : canManageLeave
+            ? `Leave and absence for ${displayDate(whosOutDate)}`
+            : `Approved leave for ${displayDate(whosOutDate)}`
       }
       action={
         <div className="flex flex-col items-end gap-2">
@@ -444,11 +466,7 @@ export default function DashboardPage() {
             <Input
               type="date"
               value={leaveDate}
-              onChange={(event) => {
-                setOnLeaveLoading(true);
-                setUnapprovedAbsenceFetchedDate(null);
-                setLeaveDate(event.target.value);
-              }}
+              onChange={(event) => handleSelectDate(event.target.value)}
               className="h-9 w-40"
               aria-label="Select leave date"
             />
@@ -457,22 +475,19 @@ export default function DashboardPage() {
             <div className="bg-ex-surface h-6 w-20 animate-pulse rounded-full" />
           ) : (
             <div className="flex flex-wrap justify-end gap-2">
-              {selectedDay.nonWorking && onLeave.length === 0 ? (
-                <Badge variant={selectedDay.kind === "holiday" ? "accent" : "default"}>
-                  {selectedDay.label}
+              <Badge variant={onLeave.length > 0 ? "warning" : "default"}>
+                {onLeave.length} on leave
+              </Badge>
+              {canManageLeave ? (
+                <Badge variant={absentEmployees.length > 0 ? "danger" : "default"}>
+                  {absentEmployees.length} absent
                 </Badge>
-              ) : (
-                <>
-                  <Badge variant={onLeave.length > 0 ? "warning" : "default"}>
-                    {onLeave.length} on leave
-                  </Badge>
-                  {canManageLeave ? (
-                    <Badge variant={birthdayLeaveEmployees.length > 0 ? "accent" : "default"}>
-                      {birthdayLeaveEmployees.length} birthday
-                    </Badge>
-                  ) : null}
-                </>
-              )}
+              ) : null}
+              {canManageLeave ? (
+                <Badge variant={birthdayLeaveEmployees.length > 0 ? "accent" : "default"}>
+                  {birthdayLeaveEmployees.length} birthday
+                </Badge>
+              ) : null}
             </div>
           )}
         </div>
@@ -493,33 +508,20 @@ export default function DashboardPage() {
                 />
               ))}
             </div>
-          ) : onLeave.length === 0 ? (
-            selectedDay.nonWorking ? (
-              <div className="border-ex-border bg-ex-surface/40 flex h-full flex-col items-center justify-center rounded-xl border border-dashed px-6 text-center">
-                <div className="bg-ex-elevated text-ex-muted mx-auto flex size-12 items-center justify-center rounded-full">
-                  <CalendarDays className="size-5" aria-hidden />
-                </div>
-                <p className="text-ex-primary mt-3 font-medium">
-                  {selectedDay.kind === "holiday"
-                    ? `Office closed${selectedDay.holidayName ? ` — ${selectedDay.holidayName}` : ""}`
-                    : "Weekend — no work scheduled"}
-                </p>
-                <p className="text-ex-muted mt-1 text-sm">
-                  {selectedDay.weekday}, {displayDate(whosOutDate)}. Nobody is expected at work, so
-                  there is no leave or availability to show.
-                </p>
+          ) : onLeave.length === 0 && absentEmployees.length === 0 ? (
+            <div className="border-ex-border bg-ex-surface/40 flex h-full flex-col items-center justify-center rounded-xl border border-dashed px-6 text-center">
+              <div className="bg-ex-elevated text-ex-muted mx-auto flex size-12 items-center justify-center rounded-full text-xl">
+                {nonWorkingDay ? "🌴" : "✓"}
               </div>
-            ) : (
-              <div className="border-ex-border bg-ex-surface/40 flex h-full flex-col items-center justify-center rounded-xl border border-dashed px-6 text-center">
-                <div className="bg-ex-elevated text-ex-muted mx-auto flex size-12 items-center justify-center rounded-full text-xl">
-                  ✓
-                </div>
-                <p className="text-ex-primary mt-3 font-medium">Everyone is available</p>
-                <p className="text-ex-muted mt-1 text-sm">
-                  No accepted leave records for {displayDate(whosOutDate)}.
-                </p>
-              </div>
-            )
+              <p className="text-ex-primary mt-3 font-medium">
+                {nonWorkingDay ? nonWorkingTitle : "Everyone is available"}
+              </p>
+              <p className="text-ex-muted mt-1 text-sm">
+                {nonWorkingDay
+                  ? `No one is expected at work on ${displayDate(whosOutDate)}.`
+                  : `No accepted leave records for ${displayDate(whosOutDate)}.`}
+              </p>
+            </div>
           ) : (
             <div className="space-y-5">
               {birthdayLeaveEmployees.length > 0 ? (
@@ -560,16 +562,33 @@ export default function DashboardPage() {
                   </div>
                 </div>
               ) : null}
+
+              {absentEmployees.length > 0 ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-ex-primary text-sm font-semibold">Absent</p>
+                    <Badge variant="danger">{absentEmployees.length}</Badge>
+                  </div>
+                  <div className="divide-ex-border border-ex-border divide-y overflow-hidden rounded-xl border">
+                    {absentEmployees.map((employee) => (
+                      <AbsentEmployeeRow key={employee.id} employee={employee} />
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </div>
           )}
         </div>
 
-        {totalEmployees > 0 && !overviewLoading && !onLeaveError && !selectedDay.nonWorking ? (
+        {totalEmployees > 0 &&
+        !overviewLoading &&
+        !onLeaveError &&
+        !(nonWorkingDay && onLeave.length === 0 && absentEmployees.length === 0) ? (
           <div className="shrink-0">
             <div className="flex items-center justify-between text-sm">
               <span className="text-ex-muted">Team availability</span>
               <span className="text-ex-primary font-semibold tabular-nums">
-                {teamIn} of {totalEmployees} in
+                {teamIn} of {totalEmployees} available
               </span>
             </div>
             <div className="bg-ex-border mt-2 h-1.5 overflow-hidden rounded-full">
@@ -585,8 +604,7 @@ export default function DashboardPage() {
   );
 
   const firstName = user?.name?.trim().split(/\s+/)[0] || "there";
-  const todayIso = formatIsoDate();
-  const presentToday = weekAttendance.counts[todayIso]?.present ?? 0;
+  const presentToday = weekToday.counts[todayIso]?.present ?? 0;
   const presentPercent = totalEmployees > 0 ? Math.round((presentToday / totalEmployees) * 100) : 0;
   const halfDayCount = onLeave.filter(
     (employee) => leaveDurationMeta(employee.duration).kind !== "full",
@@ -597,56 +615,22 @@ export default function DashboardPage() {
     hrSummary.summary.pendingOvertime;
   const absentNames = unapprovedAbsence.map((employee) => employee.employeeName);
 
-  const todayQuiet = todayStatus.nonWorking && presentToday === 0;
-
+  const todayIsOffDay =
+    isWeekendIso(todayIso) || Boolean(findClosedHoliday(todayIso, companyHolidays));
   let headerSubtitle = formatLongDate();
-  if (todayQuiet && !todayAttendance?.hasPunchedIn) {
-    headerSubtitle +=
-      todayStatus.kind === "holiday"
-        ? ` · office closed${todayStatus.holidayName ? ` (${todayStatus.holidayName})` : ""}`
-        : " · weekend";
-  } else if (isEmployeeDashboard && canShowAttendance && !attendanceLoading) {
+  if (isEmployeeDashboard && canShowAttendance && !attendanceLoading) {
     headerSubtitle += todayAttendance?.hasPunchedIn
       ? ` · punched in at ${todayAttendance.punchIn}`
       : " · not punched in yet";
-  } else if (canManageLeave && !weekAttendance.loading && totalEmployees > 0) {
-    headerSubtitle += ` · ${presentToday} of ${totalEmployees} employees present`;
+  } else if (canManageLeave && !weekToday.loading && totalEmployees > 0) {
+    headerSubtitle += todayIsOffDay
+      ? " · weekly off"
+      : ` · ${presentToday} of ${totalEmployees} employees present`;
   }
 
   return (
     <div className="space-y-4">
-      <DashboardHeader
-        name={firstName}
-        subtitle={headerSubtitle}
-        actions={
-          isEmployeeDashboard ? (
-            <>
-              <HeaderActionLink
-                href="/complaints"
-                icon={<HelpCircle className="size-4" aria-hidden />}
-              >
-                Help Desk
-              </HeaderActionLink>
-            </>
-          ) : canManageLeave ? (
-            <>
-              <HeaderActionLink
-                href="/employee/new"
-                variant="primary"
-                icon={<Plus className="size-4" aria-hidden />}
-              >
-                Add employee
-              </HeaderActionLink>
-              <HeaderActionLink
-                href="/notifications/announcements"
-                icon={<Megaphone className="size-4" aria-hidden />}
-              >
-                Publish announcement
-              </HeaderActionLink>
-            </>
-          ) : null
-        }
-      />
+      <DashboardHeader name={firstName} subtitle={headerSubtitle} />
 
       <DashboardAnnouncements
         loading={overviewLoading}
@@ -660,13 +644,12 @@ export default function DashboardPage() {
             tone="blue"
             icon={<Users className="size-4" />}
             label="Present today"
-            value={todayQuiet ? "—" : presentToday}
-            valueSuffix={!todayQuiet && totalEmployees > 0 ? `/${totalEmployees}` : undefined}
-            chip={!todayQuiet && totalEmployees > 0 ? `${presentPercent}%` : undefined}
+            value={presentToday}
+            valueSuffix={totalEmployees > 0 ? `/${totalEmployees}` : undefined}
+            chip={todayIsOffDay ? "Off day" : totalEmployees > 0 ? `${presentPercent}%` : undefined}
             chipTone="teal"
-            progress={todayQuiet ? undefined : presentPercent}
-            hint={todayQuiet ? todayStatus.label : undefined}
-            loading={weekAttendance.loading || overviewLoading}
+            progress={presentPercent}
+            loading={weekToday.loading || overviewLoading}
           />
           <SummaryTile
             href="/leave/approvals"
@@ -676,11 +659,7 @@ export default function DashboardPage() {
             value={onLeave.length}
             chip={halfDayCount > 0 ? `${halfDayCount} half day` : undefined}
             chipTone="blue"
-            hint={
-              selectedDay.nonWorking && onLeave.length === 0
-                ? selectedDay.label
-                : `of ${totalEmployees} employees`
-            }
+            hint={`of ${totalEmployees} employees`}
             loading={overviewLoading}
           />
           <SummaryTile
@@ -693,9 +672,7 @@ export default function DashboardPage() {
             chipTone="amber"
             hint={
               unapprovedAbsence.length === 0
-                ? selectedDay.nonWorking
-                  ? selectedDay.label
-                  : "Everyone has punched in"
+                ? "Everyone has punched in"
                 : `${absentNames.slice(0, 2).join(", ")}${absentNames.length > 2 ? ` +${absentNames.length - 2}` : ""}`
             }
             loading={overviewLoading}
@@ -756,7 +733,7 @@ export default function DashboardPage() {
           </section>
 
           <section className="grid gap-4 lg:grid-cols-12 lg:items-stretch">
-            <WeeklyHoursCard className="lg:col-span-7" />
+            <WeeklyHoursCard className="lg:col-span-7" closedDates={officeClosedDates} />
             <MyRequestsCard
               className="lg:col-span-5"
               applications={leaveSummary.applications}
@@ -781,13 +758,13 @@ export default function DashboardPage() {
           {canManageLeave ? (
             <section className="grid gap-4">
               <AttendanceWeekCard
-                days={weekAttendance.days}
-                counts={weekAttendance.counts}
-                loading={weekAttendance.loading}
-                error={weekAttendance.error}
-                totalEmployees={totalEmployees}
-                holidayDates={officeClosedDates}
-                todayAbsent={todayAbsentCount}
+                days={weekChart.days}
+                counts={weekChart.counts}
+                loading={weekChart.loading}
+                error={weekChart.error}
+                totalEmployees={weekChart.totalEmployees || totalEmployees}
+                selectedDate={leaveDate}
+                onSelectDate={handleSelectDate}
               />
             </section>
           ) : null}

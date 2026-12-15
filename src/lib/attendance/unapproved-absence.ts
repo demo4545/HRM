@@ -232,3 +232,5 @@ export async function listUnapprovedAbsenceEmployees(
   unapprovedAbsenceRequests.set(dateIso, request);
   return request;
 }
+
+export { getLeaveHolidayDates, hasPunchIn, isCoveredWithoutPunch };

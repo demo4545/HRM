@@ -12,15 +12,33 @@ const LEGEND = [
   { label: "Absent", className: "bg-rose-400" },
 ];
 
-/** HR / Admin: who was present, on leave or absent on each weekday of the current week. */
+const EMPTY_COUNTS: WeekDayCounts = {
+  present: 0,
+  onLeave: 0,
+  absent: 0,
+  evaluated: false,
+  nonWorking: null,
+};
+
+function shortDate(iso: string): string {
+  const [year, month, day] = iso.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(
+    new Date(year, month - 1, day),
+  );
+}
+
+/**
+ * HR / Admin: present, on-leave and absent employees for each weekday of the selected week.
+ * Clicking a day selects it in the Who's Out card, so both cards always describe the same date.
+ */
 export function AttendanceWeekCard({
   days,
   counts,
   loading,
   error,
   totalEmployees,
-  holidayDates,
-  todayAbsent,
+  selectedDate,
+  onSelectDate,
   className,
 }: {
   days: WeekDay[];
@@ -28,19 +46,16 @@ export function AttendanceWeekCard({
   loading: boolean;
   error: string | null;
   totalEmployees: number;
-  holidayDates: Set<string>;
-  /** Employees who have not punched in today (from the Absence card). */
-  todayAbsent: number;
+  /** The date shown in the Who's Out card. */
+  selectedDate: string;
+  onSelectDate: (iso: string) => void;
   className?: string;
 }) {
   const columns = days.map((day) => {
-    const dayCounts = counts[day.iso] ?? { present: 0, onLeave: 0 };
-    const isHoliday = holidayDates.has(day.iso);
-    const hasData = !day.isFuture && !isHoliday;
-    const known = dayCounts.present + dayCounts.onLeave;
-    // Today: absence = employees still missing a punch-in; past days: everyone unaccounted for.
-    const absent = !hasData ? 0 : day.isToday ? todayAbsent : Math.max(0, totalEmployees - known);
-    return { ...day, ...dayCounts, absent, isHoliday, hasData };
+    const dayCounts = counts[day.iso] ?? EMPTY_COUNTS;
+    // Future days can still show approved leave that is already booked.
+    const hasBars = dayCounts.evaluated || dayCounts.onLeave > 0;
+    return { ...day, ...dayCounts, hasBars, selected: day.iso === selectedDate };
   });
 
   const scale = Math.max(
@@ -48,18 +63,23 @@ export function AttendanceWeekCard({
     totalEmployees,
     ...columns.map((column) => column.present + column.onLeave + column.absent),
   );
-  // const todayColumn = columns.find((column) => column.isToday);
+
+  const selectedColumn = columns.find((column) => column.selected);
+  const subtitle =
+    selectedColumn && !loading && selectedColumn.hasBars
+      ? `${selectedColumn.label} ${shortDate(selectedColumn.iso)} · ${selectedColumn.present} present · ${selectedColumn.onLeave} on leave · ${selectedColumn.absent} absent`
+      : "Present, on leave and absent employees per day";
 
   return (
     <DashboardPanel
       className={className}
       icon={<Users className="size-5" />}
       title="Attendance This Week"
-      subtitle="Present, on leave and absent employees per day"
+      subtitle={subtitle}
       action={
         <div className="hidden flex-wrap items-center justify-end gap-x-4 gap-y-1 sm:flex">
           {LEGEND.map((item) => (
-            <span key={item.label} className="text-ex-muted flex items-center gap-1.5 text-xs">
+            <span key={item.label} className="text-ex-muted flex items-center gap-1.5 text-sm">
               <span className={cn("size-2.5 rounded-full", item.className)} aria-hidden />
               {item.label}
             </span>
@@ -86,18 +106,29 @@ export function AttendanceWeekCard({
               {columns.map((column) => {
                 const pct = (value: number) => `${(value / scale) * 100}%`;
                 return (
-                  <div key={column.iso} className="flex h-full min-w-0 flex-1 flex-col justify-end">
+                  <button
+                    key={column.iso}
+                    type="button"
+                    onClick={() => onSelectDate(column.iso)}
+                    aria-pressed={column.selected}
+                    aria-label={`${column.label} ${shortDate(column.iso)}: show who is out`}
+                    className={cn(
+                      "flex h-full min-w-0 flex-1 cursor-pointer flex-col justify-end rounded-xl px-1 pt-1 transition",
+                      "hover:bg-ex-secondary/8 focus-visible:ring-ex-ring focus-visible:ring-2 focus-visible:outline-none",
+                      column.selected && "bg-ex-secondary/10 ring-ex-secondary/30 ring-1",
+                    )}
+                  >
                     <div
                       className="mx-auto flex w-full max-w-36 flex-1 flex-col-reverse overflow-hidden rounded-t-xl"
                       title={
-                        column.hasData
+                        column.hasBars
                           ? `${column.label}: ${column.present} present, ${column.onLeave} on leave, ${column.absent} absent`
-                          : column.isHoliday
-                            ? `${column.label}: holiday`
+                          : column.nonWorking
+                            ? `${column.label}: ${column.nonWorking === "holiday" ? "office closed" : "weekend"}`
                             : `${column.label}: no data yet`
                       }
                     >
-                      {column.hasData ? (
+                      {column.hasBars ? (
                         <>
                           <div
                             className="bg-gradient-to-t from-[#2563eb] to-[#0ea5e9] transition-[height] duration-700"
@@ -115,11 +146,17 @@ export function AttendanceWeekCard({
                         </>
                       ) : (
                         <div className="border-ex-border mt-auto flex h-full items-end justify-center rounded-t-xl border border-dashed pb-2 text-[11px]">
-                          <span className="text-ex-muted">{column.isHoliday ? "Holiday" : ""}</span>
+                          <span className="text-ex-muted">
+                            {column.nonWorking === "holiday"
+                              ? "Holiday"
+                              : column.nonWorking === "weekend"
+                                ? "Weekend"
+                                : ""}
+                          </span>
                         </div>
                       )}
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -130,25 +167,17 @@ export function AttendanceWeekCard({
               <div key={column.iso} className="min-w-0 flex-1 text-center">
                 <p
                   className={cn(
-                    "text-xs",
-                    column.isToday ? "text-ex-primary font-semibold" : "text-ex-muted",
+                    "text-base",
+                    column.isToday || column.selected
+                      ? "text-ex-primary font-semibold"
+                      : "text-ex-muted",
                   )}
                 >
-                  {column.label}
+                  {column.label} <span className="font-normal">{shortDate(column.iso)}</span>
                 </p>
-                {!loading && column.hasData ? (
-                  <p className="text-ex-muted text-[10px] tabular-nums">
-                    {column.present}/{column.onLeave}/{column.absent}
-                  </p>
-                ) : null}
               </div>
             ))}
           </div>
-          {/* {todayColumn && !loading ? (
-            <p className="text-ex-muted mt-2 text-center text-[11px]">
-              Figures under each day: present / on leave / absent
-            </p>
-          ) : null} */}
         </div>
       )}
     </DashboardPanel>

@@ -1,20 +1,19 @@
 "use client";
 
-import { BarChart3 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { BarChart3, CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   DashboardPanel,
   DashboardPanelEmpty,
   DASHBOARD_PANEL_BODY,
 } from "@/components/dashboard/dashboard-panel";
-import { getCurrentWeekDays, monthsCovered } from "@/components/dashboard/week-utils";
-import { isWeekendIso } from "@/lib/dashboard/day-status";
+import { formatWeekRange, getWeekDays, monthsCovered } from "@/components/dashboard/week-utils";
 import { useTodayAttendance } from "@/hooks/use-today-attendance";
 import { readResponseJson } from "@/lib/api/read-response-json";
 import { toUserFacingFetchError } from "@/lib/api/user-facing-error";
 import { IDEAL_WORKING_HOURS } from "@/lib/attendance/constants";
-import { normalizeSheetDate, parseDurationToMs } from "@/lib/attendance/time";
+import { formatIsoDate, normalizeSheetDate, parseDurationToMs } from "@/lib/attendance/time";
 import { cn } from "@/lib/utils";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -25,46 +24,75 @@ type HistoryRecord = {
 };
 
 function formatHours(ms: number): string {
-  const hours = ms / HOUR_MS;
-  return `${hours.toFixed(1)}h`;
+  return `${(ms / HOUR_MS).toFixed(1)}h`;
 }
 
-/** Employee dashboard: hours worked on each day of the current week (Mon–Sun). */
-export function WeeklyHoursCard({ className }: { className?: string }) {
+/** Shifts an ISO date by whole days without time-zone surprises. */
+function shiftIsoDate(iso: string, days: number): string {
+  const [year, month, day] = iso.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+/**
+ * Employee dashboard: hours worked on each day of a week (Mon–Sun).
+ * Defaults to the current week; the picker lets the employee look at any earlier week.
+ */
+export function WeeklyHoursCard({
+  className,
+  closedDates,
+}: {
+  className?: string;
+  /** Office-closed company holidays (ISO dates), shown as "Off" like weekends. */
+  closedDates?: Set<string>;
+}) {
   const { liveWorkedMs } = useTodayAttendance();
-  const days = useMemo(() => getCurrentWeekDays(7), []);
+  const todayIso = formatIsoDate();
+  const [anchorIso, setAnchorIso] = useState(todayIso);
+  const days = useMemo(() => getWeekDays(7, anchorIso), [anchorIso]);
+  const isCurrentWeek = days.some((day) => day.isToday);
+
   const [workedByDate, setWorkedByDate] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Finished months never change, so they are fetched once per visit.
+  const pastMonthCache = useRef(new Map<string, Record<string, number>>());
+
+  const loadMonth = useCallback(async (year: number, month: number) => {
+    const now = new Date();
+    const isPastMonth =
+      year < now.getFullYear() || (year === now.getFullYear() && month < now.getMonth());
+    const key = `${year}-${month}`;
+    const cached = isPastMonth ? pastMonthCache.current.get(key) : undefined;
+    if (cached) return cached;
+
+    const response = await fetch(`/api/attendance?year=${year}&month=${month}`, {
+      cache: "no-store",
+    });
+    const data = await readResponseJson<{
+      success?: boolean;
+      message?: string;
+      records?: HistoryRecord[];
+    }>(response, "fetch");
+    if (!response.ok || !data.success) {
+      throw new Error(data.message ?? "Failed to load weekly hours");
+    }
+
+    const result: Record<string, number> = {};
+    for (const record of data.records ?? []) {
+      const iso = normalizeSheetDate(record.date);
+      if (iso) result[iso] = Math.max(0, parseDurationToMs(record.workingHours ?? ""));
+    }
+    if (isPastMonth) pastMonthCache.current.set(key, result);
+    return result;
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
 
-    void Promise.all(
-      monthsCovered(days).map(({ year, month }) =>
-        fetch(`/api/attendance?year=${year}&month=${month}`, { cache: "no-store" }).then(
-          async (response) => {
-            const data = await readResponseJson<{
-              success?: boolean;
-              message?: string;
-              records?: HistoryRecord[];
-            }>(response, "fetch");
-            if (!response.ok || !data.success) {
-              throw new Error(data.message ?? "Failed to load weekly hours");
-            }
-            return data.records ?? [];
-          },
-        ),
-      ),
-    )
+    void Promise.all(monthsCovered(days).map(({ year, month }) => loadMonth(year, month)))
       .then((groups) => {
         if (cancelled) return;
-        const next: Record<string, number> = {};
-        for (const record of groups.flat()) {
-          const iso = normalizeSheetDate(record.date);
-          if (iso) next[iso] = Math.max(0, parseDurationToMs(record.workingHours ?? ""));
-        }
-        setWorkedByDate(next);
+        setWorkedByDate(Object.assign({}, ...groups));
         setError(null);
       })
       .catch((err: unknown) => {
@@ -77,7 +105,7 @@ export function WeeklyHoursCard({ className }: { className?: string }) {
     return () => {
       cancelled = true;
     };
-  }, [days]);
+  }, [days, loadMonth]);
 
   const goalMs = IDEAL_WORKING_HOURS * HOUR_MS;
   const bars = days.map((day) => {
@@ -85,25 +113,84 @@ export function WeeklyHoursCard({ className }: { className?: string }) {
     const ms = day.isToday
       ? Math.max(liveWorkedMs, workedByDate[day.iso] ?? 0)
       : (workedByDate[day.iso] ?? 0);
-    return { ...day, ms, off: isWeekendIso(day.iso) && ms === 0 };
+    const isOff = (day.isWeekend || closedDates?.has(day.iso)) && ms === 0;
+    return { ...day, ms, isOff };
   });
   const scaleMs = Math.max(goalMs * 1.15, ...bars.map((bar) => bar.ms));
   const totalMs = bars.reduce((sum, bar) => sum + bar.ms, 0);
+  const rangeLabel = formatWeekRange(days);
+
+  const selectAnchor = (iso: string) => {
+    if (iso === anchorIso) return;
+    setLoading(true);
+    setAnchorIso(iso);
+  };
+
+  const goToWeek = (iso: string) => {
+    if (!iso) return;
+    selectAnchor(iso > todayIso ? todayIso : iso);
+  };
 
   return (
     <DashboardPanel
       className={className}
       icon={<BarChart3 className="size-5" />}
-      title="This Week"
+      title={isCurrentWeek ? "This Week" : `Week of ${rangeLabel}`}
       subtitle={`Hours worked · goal ${IDEAL_WORKING_HOURS}h per day`}
       action={
-        loading ? (
-          <div className="bg-ex-surface h-6 w-20 animate-pulse rounded-full" />
-        ) : (
-          <span className="text-ex-primary text-sm font-semibold tabular-nums">
-            {formatHours(totalMs)} <span className="text-ex-muted font-normal">total</span>
-          </span>
-        )
+        <div className="flex flex-col items-end gap-1.5">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => goToWeek(shiftIsoDate(days[0].iso, -7))}
+              className="border-ex-border bg-ex-elevated/70 text-ex-primary hover:bg-ex-elevated focus-visible:ring-ex-ring inline-flex size-8 items-center justify-center rounded-lg border transition focus-visible:ring-2 focus-visible:outline-none"
+              aria-label="Previous week"
+            >
+              <ChevronLeft className="size-4" aria-hidden />
+            </button>
+
+            <label className="border-ex-border bg-ex-elevated/70 text-ex-primary hover:bg-ex-elevated focus-within:ring-ex-ring relative inline-flex h-8 cursor-pointer items-center gap-2 rounded-lg border px-3 text-sm font-medium transition focus-within:ring-2">
+              <CalendarDays className="text-ex-secondary size-4" aria-hidden />
+              <span className="whitespace-nowrap tabular-nums">{rangeLabel}</span>
+              <input
+                type="date"
+                value={anchorIso}
+                max={todayIso}
+                onChange={(event) => goToWeek(event.target.value)}
+                className="absolute inset-0 size-full cursor-pointer opacity-0"
+                aria-label="Choose a date to view that week"
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={() => goToWeek(shiftIsoDate(days[0].iso, 7))}
+              disabled={isCurrentWeek}
+              className="border-ex-border bg-ex-elevated/70 text-ex-primary hover:bg-ex-elevated focus-visible:ring-ex-ring inline-flex size-8 items-center justify-center rounded-lg border transition focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label="Next week"
+            >
+              <ChevronRight className="size-4" aria-hidden />
+            </button>
+
+            {!isCurrentWeek ? (
+              <button
+                type="button"
+                onClick={() => selectAnchor(todayIso)}
+                className="text-ex-secondary ml-1 text-sm font-semibold hover:underline"
+              >
+                This week
+              </button>
+            ) : null}
+          </div>
+
+          {loading ? (
+            <div className="bg-ex-surface h-5 w-20 animate-pulse rounded-full" />
+          ) : (
+            <span className="text-ex-primary text-sm font-semibold tabular-nums">
+              {formatHours(totalMs)} <span className="text-ex-muted font-normal">total</span>
+            </span>
+          )}
+        </div>
       }
     >
       {error && totalMs === 0 ? (
@@ -126,14 +213,6 @@ export function WeeklyHoursCard({ className }: { className?: string }) {
                 : Math.max(bar.ms > 0 ? 4 : 0, (bar.ms / scaleMs) * 100);
               return (
                 <div key={bar.iso} className="flex h-full min-w-0 flex-1 flex-col justify-end">
-                  <p
-                    className={cn(
-                      "mb-1 text-center text-xs tabular-nums",
-                      bar.off ? "text-ex-muted font-normal" : "text-ex-primary font-semibold",
-                    )}
-                  >
-                    {bar.ms > 0 ? formatHours(bar.ms) : bar.off ? "Off" : ""}
-                  </p>
                   <div className="flex flex-1 items-end">
                     <div
                       className={cn(
@@ -145,7 +224,7 @@ export function WeeklyHoursCard({ className }: { className?: string }) {
                             : "bg-gradient-to-t from-[#2563eb] to-[#0ea5e9]"),
                       )}
                       style={bar.ms > 0 ? { height: `${heightPct}%` } : undefined}
-                      title={`${bar.label}: ${formatHours(bar.ms)}`}
+                      title={`${bar.label}: ${bar.isOff ? "Off" : formatHours(bar.ms)}`}
                     />
                   </div>
                 </div>
