@@ -17,11 +17,14 @@ import {
   type AttendanceHistoryRow,
 } from "@/lib/attendance/client";
 import { localTodayIso } from "@/lib/attendance/manual-entry";
+import { ATTENDANCE_HISTORY_START_YEAR } from "@/lib/attendance/period-options";
 import {
-  buildAttendancePeriodOptions,
-  clampMonthForYear,
-  defaultAttendancePeriodSelection,
-} from "@/lib/attendance/period-options";
+  defaultMonthRange,
+  formatRangeFilePart,
+  isWeekendIso,
+  monthsInRange,
+  type DateRange,
+} from "@/lib/attendance/date-range";
 import { toUserFacingActionError, toUserFacingFetchError } from "@/lib/api/user-facing-error";
 import type { HrAttendanceFormValues } from "@/components/attendance/hr-attendance-form";
 import { ROLES } from "@/app/consts/common";
@@ -42,8 +45,7 @@ function exportCsv(
   options?: {
     employeeName?: string;
     employeeId?: string;
-    month?: number | null;
-    year?: number | null;
+    range?: DateRange;
     allEmployees?: boolean;
   },
 ) {
@@ -91,26 +93,57 @@ function exportCsv(
       ? safeFilePart(options.employeeName)
       : "employee";
   const employeeIdPart = options?.employeeId ? safeFilePart(options.employeeId) : "";
-  const monthPart =
-    options?.year != null && options?.month != null
-      ? `${options.year}-${String(options.month + 1).padStart(2, "0")}`
-      : "all-months";
+  const monthPart = options?.range ? formatRangeFilePart(options.range) : "all-dates";
   const parts = ["attendance", employeePart, employeeIdPart, monthPart].filter(Boolean);
   a.download = `${parts.join("-")}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
 
-async function fetchRows(
-  year: number,
-  month: number,
+/**
+ * Rows for every month the range touches (one request per month, in parallel), trimmed to the
+ * selected dates. Saturdays and Sundays are left out and counted so the page can say so.
+ */
+async function fetchRangeRows(
+  range: DateRange,
   target: { all: boolean; sheetRow: number | null },
-): Promise<{ rows: AttendanceHistoryRow[]; skippedEmployees: number }> {
-  if (target.all) return fetchAllAttendanceHistory(year, month);
-  if (target.sheetRow == null) return { rows: [], skippedEmployees: 0 };
+): Promise<{ rows: AttendanceHistoryRow[]; skippedEmployees: number; weekendHidden: number }> {
+  if (!target.all && target.sheetRow == null) {
+    return { rows: [], skippedEmployees: 0, weekendHidden: 0 };
+  }
+
+  const months = monthsInRange(range);
+  const results = await Promise.all(
+    months.map(async ({ year, month }) => {
+      if (target.all) return fetchAllAttendanceHistory(year, month);
+      return {
+        rows: await fetchAttendanceHistory(year, month, target.sheetRow as number),
+        skippedEmployees: 0,
+      };
+    }),
+  );
+
+  const seen = new Set<string>();
+  const rows: AttendanceHistoryRow[] = [];
+  let weekendHidden = 0;
+  for (const result of results) {
+    for (const row of result.rows) {
+      const date = row.date.slice(0, 10);
+      if (date < range.start || date > range.end) continue;
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      if (isWeekendIso(date)) {
+        weekendHidden += 1;
+        continue;
+      }
+      rows.push(row);
+    }
+  }
+
   return {
-    rows: await fetchAttendanceHistory(year, month, target.sheetRow),
-    skippedEmployees: 0,
+    rows,
+    skippedEmployees: results.reduce((total, result) => total + result.skippedEmployees, 0),
+    weekendHidden,
   };
 }
 
@@ -120,14 +153,15 @@ export default function AttendanceHistoryPage() {
   const isHr = user ? canManageEmployees(user.role) : false;
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const periods = useMemo(() => buildAttendancePeriodOptions(), []);
-  const initialPeriod = useMemo(() => defaultAttendancePeriodSelection(), []);
+  const todayIso = localTodayIso();
+  const defaultRange = useMemo(() => defaultMonthRange(todayIso), [todayIso]);
+  const minDate = `${ATTENDANCE_HISTORY_START_YEAR}-01-01`;
 
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [selectedSheetRow, setSelectedSheetRow] = useState<number | null>(user?.sheetRow ?? null);
-  const [year, setYear] = useState<number | null>(initialPeriod.year);
-  const [month, setMonth] = useState<number | null>(initialPeriod.month);
+  const [range, setRange] = useState<DateRange>(() => defaultMonthRange(localTodayIso()));
   const [rows, setRows] = useState<AttendanceHistoryRow[]>([]);
+  const [weekendHidden, setWeekendHidden] = useState(0);
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [requestingOvertimeId, setRequestingOvertimeId] = useState<string | null>(null);
@@ -171,11 +205,12 @@ export default function AttendanceHistoryPage() {
   }, [isHr]);
 
   const loadHistory = useCallback(async () => {
-    if (year == null || month == null || (!isAllEmployees && targetSheetRow == null)) return;
+    if (!isAllEmployees && targetSheetRow == null) return;
     setLoading(true);
     try {
-      const data = await fetchRows(year, month, { all: isAllEmployees, sheetRow: targetSheetRow });
+      const data = await fetchRangeRows(range, { all: isAllEmployees, sheetRow: targetSheetRow });
       setRows(data.rows);
+      setWeekendHidden(data.weekendHidden);
     } catch (err) {
       pushToast({
         title: "Couldn’t load attendance",
@@ -185,21 +220,22 @@ export default function AttendanceHistoryPage() {
     } finally {
       setLoading(false);
     }
-  }, [year, month, targetSheetRow, isAllEmployees, pushToast]);
+  }, [range, targetSheetRow, isAllEmployees, pushToast]);
 
   useEffect(() => {
-    if (year == null || month == null || (!isAllEmployees && targetSheetRow == null)) return;
+    if (!isAllEmployees && targetSheetRow == null) return;
 
     let cancelled = false;
     void (async () => {
       setLoading(true);
       try {
-        const data = await fetchRows(year, month, {
+        const data = await fetchRangeRows(range, {
           all: isAllEmployees,
           sheetRow: targetSheetRow,
         });
         if (!cancelled) {
           setRows(data.rows);
+          setWeekendHidden(data.weekendHidden);
           if (data.skippedEmployees > 0) {
             pushToast({
               title: "Some employees were skipped",
@@ -216,6 +252,7 @@ export default function AttendanceHistoryPage() {
             variant: "error",
           });
           setRows([]);
+          setWeekendHidden(0);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -225,9 +262,8 @@ export default function AttendanceHistoryPage() {
     return () => {
       cancelled = true;
     };
-  }, [year, month, targetSheetRow, isAllEmployees, pushToast]);
+  }, [range, targetSheetRow, isAllEmployees, pushToast]);
 
-  const sortedRows = useMemo(() => [...rows].sort((a, b) => b.date.localeCompare(a.date)), [rows]);
   const selectedEmployee = useMemo(
     () => employees.find((e) => Number(e.sheetRow) === targetSheetRow) ?? null,
     [employees, targetSheetRow],
@@ -251,9 +287,7 @@ export default function AttendanceHistoryPage() {
         body: `${result.message}${extra} For: ${employeeLabel}.`,
         variant: "success",
       });
-      if (year != null && month != null) {
-        await loadHistory();
-      }
+      await loadHistory();
     } catch (err) {
       pushToast({
         title: "Import failed",
@@ -264,16 +298,6 @@ export default function AttendanceHistoryPage() {
       setImporting(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
-  }
-
-  function handleYearChange(y: number) {
-    setYear(y);
-    setMonth(clampMonthForYear(y, month, periods));
-  }
-
-  function handlePeriodChange(nextYear: number, nextMonth: number) {
-    setYear(nextYear);
-    setMonth(clampMonthForYear(nextYear, nextMonth, periods));
   }
 
   async function handleRequestOvertime(row: AttendanceHistoryRow, comment: string) {
@@ -304,13 +328,9 @@ export default function AttendanceHistoryPage() {
   }
 
   function defaultHrFormDate(): string {
-    const today = localTodayIso();
-    if (year != null && month != null) {
-      const [y, m] = today.split("-").map((part) => Number(part));
-      if (y === year && m === month + 1) return today;
-      return `${year}-${String(month + 1).padStart(2, "0")}-01`;
-    }
-    return today;
+    // Today when it is inside the selected dates, otherwise the first selected day.
+    if (todayIso >= range.start && todayIso <= range.end) return todayIso;
+    return range.start;
   }
 
   async function handleSaveHrAttendance(values: HrAttendanceFormValues) {
@@ -340,9 +360,7 @@ export default function AttendanceHistoryPage() {
       });
       setHrFormMode("closed");
       setHrFormRow(null);
-      if (year != null && month != null) {
-        await loadHistory();
-      }
+      await loadHistory();
     } catch (err) {
       pushToast({
         title: "Couldn’t save attendance",
@@ -372,22 +390,21 @@ export default function AttendanceHistoryPage() {
         employees={employees}
         selectedSheetRow={selectedSheetRow}
         onEmployeeChange={setSelectedSheetRow}
-        periods={periods}
-        year={year}
-        month={month}
-        onYearChange={handleYearChange}
-        onMonthChange={setMonth}
-        onPeriodChange={handlePeriodChange}
+        range={range}
+        defaultRange={defaultRange}
+        minDate={minDate}
+        maxDate={todayIso}
+        onRangeChange={setRange}
+        weekendHidden={weekendHidden}
         rows={rows}
         loading={loading}
         importing={importing}
         onImportClick={() => fileInputRef.current?.click()}
-        onExport={() =>
-          exportCsv(sortedRows, {
+        onExport={(exportRows) =>
+          exportCsv(exportRows, {
             employeeName: selectedEmployee?.name,
             employeeId: selectedEmployee?.employeeId,
-            month,
-            year,
+            range,
             allEmployees: isAllEmployees,
           })
         }

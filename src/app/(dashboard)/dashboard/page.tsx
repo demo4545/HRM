@@ -643,7 +643,7 @@ export default function DashboardPage() {
             href="/employee/attendance"
             tone="blue"
             icon={<Users className="size-4" />}
-            label="Present today"
+            label="Present Today"
             value={presentToday}
             valueSuffix={totalEmployees > 0 ? `/${totalEmployees}` : undefined}
             chip={todayIsOffDay ? "Off day" : totalEmployees > 0 ? `${presentPercent}%` : undefined}
@@ -655,7 +655,7 @@ export default function DashboardPage() {
             href="/leave/approvals"
             tone="peach"
             icon={<CalendarDays className="size-4" />}
-            label={leaveDate !== todayIso ? "On leave" : "On leave today"}
+            label={leaveDate !== todayIso ? "On Leave" : "On Leave Today"}
             value={onLeave.length}
             chip={halfDayCount > 0 ? `${halfDayCount} half day` : undefined}
             chipTone="blue"
@@ -666,7 +666,7 @@ export default function DashboardPage() {
             href="/employee/attendance"
             tone="amber"
             icon={<AlertTriangle className="size-4" />}
-            label={leaveDate !== todayIso ? "No punch-in" : "No punch-in today"}
+            label={leaveDate !== todayIso ? "No Punch-in" : "No Punch-in Today"}
             value={unapprovedAbsence.length}
             chip={unapprovedAbsence.length > 0 ? "Check now" : undefined}
             chipTone="amber"
@@ -681,7 +681,7 @@ export default function DashboardPage() {
             href="/leave/approvals"
             tone="teal"
             icon={<CheckCircle2 className="size-4" />}
-            label="Pending approvals"
+            label="Pending Approvals"
             value={pendingApprovals}
             chip={pendingApprovals > 0 ? "Review" : undefined}
             chipTone="blue"
@@ -696,7 +696,7 @@ export default function DashboardPage() {
             href="/employee/expenses"
             tone="rose"
             icon={<Wallet className="size-4" />}
-            label="Expenses due"
+            label="Expenses Due"
             value={formatCompactRupees(hrSummary.summary.expensesPendingAmount)}
             chip={
               hrSummary.summary.expensesPendingCount > 0
