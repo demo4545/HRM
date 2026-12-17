@@ -10,6 +10,7 @@ import {
   TrendingUp,
   Upload,
   UserRound,
+  X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -21,15 +22,18 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
-import { MonthYearPicker } from "@/components/ui/month-year-picker";
+import { DateRangePicker } from "@/components/ui/date-range-picker";
 import { DEFAULT_PAGE_SIZE, Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { StatCard } from "@/components/ui/stat-card";
+import { ALL_EMPLOYEES_SHEET_ROW, type AttendanceHistoryRow } from "@/lib/attendance/client";
 import {
-  ALL_EMPLOYEES_SHEET_ROW,
-  type AttendanceHistoryRow,
-  type AttendancePeriod,
-} from "@/lib/attendance/client";
+  formatDayShort,
+  formatRangeLabel,
+  isWeekendIso,
+  sameRange,
+  type DateRange,
+} from "@/lib/attendance/date-range";
 import { formatDuration, parseDurationToMs } from "@/lib/attendance/time";
 import type { Employee } from "@/types/employee";
 import type { Column, SortOrder } from "@/types/table";
@@ -140,12 +144,12 @@ export function AttendanceHistoryView({
   employees,
   selectedSheetRow,
   onEmployeeChange,
-  periods,
-  year,
-  month,
-  onYearChange,
-  onMonthChange,
-  onPeriodChange,
+  range,
+  defaultRange,
+  minDate,
+  maxDate,
+  onRangeChange,
+  weekendHidden = 0,
   rows,
   loading,
   importing,
@@ -167,17 +171,21 @@ export function AttendanceHistoryView({
   employees: Employee[];
   selectedSheetRow: number | null;
   onEmployeeChange: (sheetRow: number) => void;
-  periods: AttendancePeriod[];
-  year: number | null;
-  month: number | null;
-  onYearChange: (year: number) => void;
-  onMonthChange: (month: number) => void;
-  onPeriodChange?: (year: number, month: number) => void;
+  /** Selected dates (inclusive). */
+  range: DateRange;
+  /** Range restored by Reset (the current month). */
+  defaultRange: DateRange;
+  minDate: string;
+  maxDate: string;
+  onRangeChange: (range: DateRange) => void;
+  /** Saturday / Sunday records inside the range that are left out of the table. */
+  weekendHidden?: number;
   rows: AttendanceHistoryRow[];
   loading: boolean;
   importing: boolean;
   onImportClick: () => void;
-  onExport: () => void;
+  /** Receives exactly the rows currently shown (after the status filter), newest first. */
+  onExport: (rows: AttendanceHistoryRow[]) => void;
   canExport: boolean;
   requestingOvertimeId?: string | null;
   onRequestOvertime?: (row: AttendanceHistoryRow) => void;
@@ -195,12 +203,8 @@ export function AttendanceHistoryView({
   const [sortBy, setSortBy] = useState("date");
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
 
-  const availableMonths = useMemo(
-    () => periods.find((p) => p.year === year)?.months ?? [],
-    [periods, year],
-  );
-
-  const monthLabel = availableMonths.find((m) => m.month === month)?.label ?? "";
+  const rangeLabel = formatRangeLabel(range);
+  const isDefaultRange = sameRange(range, defaultRange);
 
   const filteredRows = useMemo(() => {
     let list = [...rows];
@@ -219,6 +223,16 @@ export function AttendanceHistoryView({
   }, [rows, statusFilter, sortBy, sortOrder]);
 
   const summary = useMemo(() => computeSummary(rows), [rows]);
+
+  const exportRows = useMemo(
+    () =>
+      [...filteredRows].sort(
+        (a, b) =>
+          b.date.localeCompare(a.date) ||
+          (a.employeeName ?? "").localeCompare(b.employeeName ?? ""),
+      ),
+    [filteredRows],
+  );
 
   const paginatedRows = filteredRows.slice(
     (page - 1) * DEFAULT_PAGE_SIZE,
@@ -327,6 +341,21 @@ export function AttendanceHistoryView({
     ),
   };
 
+  const singleWeekend = range.start === range.end && isWeekendIso(range.start);
+  const onlyWeekendRecords = rows.length === 0 && weekendHidden > 0;
+  const emptyTitle = singleWeekend
+    ? `${formatDayShort(range.start)} is a weekend`
+    : onlyWeekendRecords
+      ? "Only weekend records in these dates"
+      : "No Attendance Records";
+  const emptyDescription = singleWeekend
+    ? "Nobody was expected at work, so there is nothing to show."
+    : onlyWeekendRecords
+      ? "Saturdays and Sundays are not shown in this table."
+      : isDefaultRange
+        ? undefined
+        : "Try other dates, another employee, or another status.";
+
   const tableEmpty =
     !loading && filteredRows.length === 0 && (rows.length === 0 || statusFilter !== "all");
 
@@ -340,7 +369,7 @@ export function AttendanceHistoryView({
               <span className="text-sm font-medium">Attendance History</span>
             </div>
             <h1 className="text-ex-primary mt-1 text-2xl font-bold tracking-tight sm:text-3xl">
-              {monthLabel && year != null ? `${monthLabel} ${year}` : "Your Attendance"}
+              {rangeLabel}
             </h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -410,7 +439,7 @@ export function AttendanceHistoryView({
               size="sm"
               className="bg-ex-elevated/80 gap-2"
               disabled={!canExport}
-              onClick={onExport}
+              onClick={() => onExport(exportRows)}
               title={
                 isAllEmployees
                   ? "Export attendance CSV for all employees"
@@ -421,6 +450,9 @@ export function AttendanceHistoryView({
             >
               <Download className="size-4" />
               Export CSV
+              {exportRows.length > 0
+                ? ` · ${exportRows.length} row${exportRows.length === 1 ? "" : "s"}`
+                : ""}
             </Button>
           </div>
         </div>
@@ -445,22 +477,34 @@ export function AttendanceHistoryView({
               </Select>
             </div>
           ) : null}
-          <MonthYearPicker
-            year={year}
-            month={month}
-            periods={periods}
-            disabled={periods.length === 0}
-            onChange={(nextYear, nextMonth) => {
-              if (nextYear == null || nextMonth == null) return;
-              if (onPeriodChange) {
-                onPeriodChange(nextYear, nextMonth);
-              } else {
-                onYearChange(nextYear);
-                onMonthChange(nextMonth);
-              }
+          <DateRangePicker
+            value={range}
+            defaultValue={defaultRange}
+            minDate={minDate}
+            maxDate={maxDate}
+            onApply={(next) => {
+              onRangeChange(next);
+              setStatusFilter("all");
               setPage(1);
             }}
           />
+          {!isDefaultRange ? (
+            <span className="bg-ex-secondary/15 text-ex-secondary inline-flex h-8 items-center gap-1 self-end rounded-full pr-1 pl-3 text-xs font-semibold">
+              {rangeLabel}
+              <button
+                type="button"
+                aria-label="Reset date filter"
+                onClick={() => {
+                  onRangeChange(defaultRange);
+                  setStatusFilter("all");
+                  setPage(1);
+                }}
+                className="hover:bg-ex-secondary/20 flex size-6 items-center justify-center rounded-full transition"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            </span>
+          ) : null}
         </div>
       </div>
 
@@ -481,7 +525,7 @@ export function AttendanceHistoryView({
           <StatCard
             label="Days Logged"
             value={String(summary.total)}
-            hint={isAllEmployees ? "All Employees · This Month" : "This Month"}
+            hint={isAllEmployees ? `All Employees · ${rangeLabel}` : rangeLabel}
           />
           <StatCard label="Completed" value={String(summary.completed)} hint="" />
           <StatCard label="Approved Overtime" value={summary.approvedOvertime} hint="" />
@@ -531,7 +575,8 @@ export function AttendanceHistoryView({
           sortOrder={sortOrder}
           onSort={handleSort}
           className="rounded-2xl"
-          emptyTitle="No Attendance Records"
+          emptyTitle={emptyTitle}
+          emptyDescription={emptyDescription}
           emptyAction={
             isHr && !isAllEmployees && rows.length === 0 ? (
               <Button
@@ -638,6 +683,20 @@ export function AttendanceHistoryView({
             ...(isAllEmployees ? [] : [actionsColumn]),
           ]}
         />
+
+        {!loading ? (
+          <div className="text-ex-muted flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+            <span>
+              Showing {filteredRows.length} record{filteredRows.length === 1 ? "" : "s"} ·{" "}
+              {rangeLabel}
+            </span>
+            {weekendHidden > 0 ? (
+              <span>
+                {weekendHidden} weekend record{weekendHidden === 1 ? "" : "s"} not shown
+              </span>
+            ) : null}
+          </div>
+        ) : null}
 
         {!loading && filteredRows.length > DEFAULT_PAGE_SIZE ? (
           <Pagination
