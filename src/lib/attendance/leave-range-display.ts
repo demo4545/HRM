@@ -54,9 +54,16 @@ export function formatLeaveDateRange(start: Date, end: Date): string {
   return `${startLabel} - ${formatLeaveDisplayDate(end)}`;
 }
 
-function isConsecutiveCalendarDay(previous: Date, current: Date): boolean {
+/**
+ * True when `current` is the next working day after `previous`. Saturdays and Sundays are
+ * skipped, so leave taken on Fri 1 Jan and Mon 4 Jan is shown as one range.
+ */
+function isConsecutiveWorkingDay(previous: Date, current: Date): boolean {
   const next = new Date(previous);
-  next.setDate(next.getDate() + 1);
+  do {
+    next.setDate(next.getDate() + 1);
+  } while (next.getDay() === 0 || next.getDay() === 6);
+
   return (
     next.getFullYear() === current.getFullYear() &&
     next.getMonth() === current.getMonth() &&
@@ -133,7 +140,7 @@ function groupLeaveRecordsIntoRanges<T extends LeaveRangeGroupable & { id?: stri
       const previousDate = parseLeaveDisplayDate(rangeEnd.date);
       const currentDate = parseLeaveDisplayDate(current.date);
 
-      if (previousDate && currentDate && isConsecutiveCalendarDay(previousDate, currentDate)) {
+      if (previousDate && currentDate && isConsecutiveWorkingDay(previousDate, currentDate)) {
         rangeEnd = current;
         rangeDays += recordDays(current);
         const currentRow = recordRowIndex(current);

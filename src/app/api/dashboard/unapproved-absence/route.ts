@@ -14,17 +14,18 @@ function isValidDateIso(value: string): boolean {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+/**
+ * Employees with no punch-in (and no approved leave) on a date, for the "Who's Out" card.
+ * Every signed-in role can read it. HR / Admin may pick any date; everyone else always gets
+ * today, and only the name and date are returned (no employee IDs or profile images).
+ */
 export const GET = withActiveSession(async (req, user) => {
-  if (!canManageEmployees(user.role)) {
-    return NextResponse.json(
-      { success: false, message: "You do not have permission to view unapproved absences" },
-      { status: 403 },
-    );
-  }
-
   try {
     const { searchParams } = new URL(req.url);
-    const date = searchParams.get("date")?.trim() || notificationDateIso();
+    const canSelectDate = canManageEmployees(user.role);
+    const date = canSelectDate
+      ? searchParams.get("date")?.trim() || notificationDateIso()
+      : notificationDateIso();
 
     if (!isValidDateIso(date)) {
       return NextResponse.json(
@@ -33,7 +34,15 @@ export const GET = withActiveSession(async (req, user) => {
       );
     }
 
-    const employees = await listUnapprovedAbsenceEmployees(date);
+    const absent = await listUnapprovedAbsenceEmployees(date);
+    const employees = canSelectDate
+      ? absent
+      : absent.map((employee) => ({
+          ...employee,
+          employeeSheetRow: 0,
+          employeeId: "",
+          profileImage: "",
+        }));
 
     return NextResponse.json({
       success: true,
