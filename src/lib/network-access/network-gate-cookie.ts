@@ -5,7 +5,7 @@ import { getClientIp, normalizeIp } from "@/lib/network-access/ip";
 export const NETWORK_GATE_COOKIE = "exhibyte_network_gate";
 
 /** How long a gate decision is trusted in middleware (no Sheets round-trip). */
-export const NETWORK_GATE_TTL_MS = 2 * 60 * 1000;
+export const NETWORK_GATE_TTL_MS = 60 * 60 * 1000;
 
 export type NetworkGateCookiePayload = {
   allowed: boolean;

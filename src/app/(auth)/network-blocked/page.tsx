@@ -15,41 +15,69 @@ export default function NetworkBlockedPage() {
   const { logout, loading, user } = useAuth();
   const [clientIp, setClientIp] = useState<string>("");
   const [reason, setReason] = useState<string>("");
+  const [checking, setChecking] = useState(true);
+  const [checkError, setCheckError] = useState<string>("");
+  const [retryAttempt, setRetryAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
+
+    async function verifyNetwork() {
+      setChecking(true);
+      setCheckError("");
+
       try {
         let publicIp = "";
         try {
           publicIp = await fetchPublicIpv4FromBrowser();
         } catch {
-          // continue without — server may still have a forwarded IP on Vercel
+          // The server can still determine the public IP from forwarded headers.
         }
+
         const url = publicIp
           ? `/api/auth/network-access?publicIp=${encodeURIComponent(publicIp)}`
           : "/api/auth/network-access";
-        const res = await fetch(url, { credentials: "include" });
+        const res = await fetch(url, {
+          credentials: "include",
+          cache: "no-store",
+        });
         const data = (await res.json()) as {
           allowed?: boolean;
           clientIp?: string;
           reason?: string;
+          error?: string;
         };
+
         if (cancelled) return;
+
+        if (!res.ok || typeof data.allowed !== "boolean") {
+          throw new Error(data.error || "Unable to verify your network. Please try again.");
+        }
+
         if (data.allowed) {
           router.replace("/dashboard");
           return;
         }
+
         setClientIp(data.clientIp?.trim() || publicIp || "");
-        if (data.reason) setReason(data.reason);
-      } catch {
-        // keep empty IP
+        setReason(data.reason || "");
+      } catch (error) {
+        if (cancelled) return;
+        setCheckError(
+          error instanceof Error
+            ? error.message
+            : "Unable to verify your network. Please try again.",
+        );
+      } finally {
+        if (!cancelled) setChecking(false);
       }
-    })();
+    }
+
+    void verifyNetwork();
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [retryAttempt, router]);
 
   return (
     <div className="bg-ex-bg relative flex min-h-screen flex-col items-center justify-center px-4 py-12">
@@ -68,7 +96,7 @@ export default function NetworkBlockedPage() {
                     clientIp ? ` (your current IP: ${clientIp})` : ""
                   }. Connect to an office network, or ask HR to enable remote access for your account if you work from home.${
                     reason ? ` [${reason}]` : ""
-                  }`
+                  }${checkError ? ` ${checkError}` : ""}`
                 : "This HRM portal is only available on the office Wi‑Fi."
             }
             action={
@@ -76,10 +104,10 @@ export default function NetworkBlockedPage() {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={loading}
-                  onClick={() => router.refresh()}
+                  disabled={loading || checking}
+                  onClick={() => setRetryAttempt((attempt) => attempt + 1)}
                 >
-                  Try again
+                  {checking ? "Checking..." : "Try again"}
                 </Button>
                 <Button type="button" disabled={loading} onClick={() => void logout()}>
                   Sign out
