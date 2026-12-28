@@ -34,8 +34,9 @@ type CachedOnLeave = {
 };
 
 const CACHE_TTL_MS = 60_000;
+const INCOMPLETE_CACHE_TTL_MS = 3_000;
 const onLeaveCache = new Map<string, CachedOnLeave>();
-const onLeaveRequests = new Map<string, Promise<OnLeaveDashboardData>>();
+const onLeaveRequests = new Map<string, Promise<LoadedOnLeave>>();
 
 export function invalidateOnLeaveCache(dateIso?: string): void {
   if (dateIso) {
@@ -107,21 +108,9 @@ export function isOnLeaveVisibleAt(duration: string, now: Date = new Date()): bo
   return minutes >= split;
 }
 
-function filterEmployeesForDashboardView(
-  data: OnLeaveDashboardData,
-  dateIso: string,
-  now: Date,
-): OnLeaveDashboardData {
-  // Historical / future dates: show everyone who had leave that day.
-  if (dateIso !== formatIsoDate(now)) return data;
+type LoadedOnLeave = { value: OnLeaveDashboardData; complete: boolean };
 
-  return {
-    ...data,
-    employees: data.employees.filter((employee) => isOnLeaveVisibleAt(employee.duration, now)),
-  };
-}
-
-async function loadEmployeesOnLeave(dateIso: string): Promise<OnLeaveDashboardData> {
+async function loadEmployeesOnLeave(dateIso: string): Promise<LoadedOnLeave> {
   const employees = await listActiveEmployeesForLeaveTracking();
 
   const results = await Promise.allSettled(
@@ -149,8 +138,13 @@ async function loadEmployeesOnLeave(dateIso: string): Promise<OnLeaveDashboardDa
   );
 
   const uniqueEmployees = new Map<number, OnLeaveEmployee>();
+  let failedReads = 0;
   for (const result of results) {
-    if (result.status !== "fulfilled") continue;
+    if (result.status !== "fulfilled") {
+      failedReads += 1;
+      console.error("Who's Out: could not read an employee's leave records:", result.reason);
+      continue;
+    }
     for (const employee of result.value) {
       if (!uniqueEmployees.has(employee.employeeSheetRow)) {
         uniqueEmployees.set(employee.employeeSheetRow, employee);
@@ -159,43 +153,49 @@ async function loadEmployeesOnLeave(dateIso: string): Promise<OnLeaveDashboardDa
   }
 
   return {
-    employees: [...uniqueEmployees.values()].sort((a, b) =>
-      a.employeeName.localeCompare(b.employeeName),
-    ),
-    totalEmployees: employees.length,
+    value: {
+      employees: [...uniqueEmployees.values()].sort((a, b) =>
+        a.employeeName.localeCompare(b.employeeName),
+      ),
+      totalEmployees: employees.length,
+    },
+    // A failed read (for example a Google Sheets rate limit) must not hide someone's leave for a
+    // whole minute, so incomplete results are only cached very briefly.
+    complete: failedReads === 0,
   };
 }
 
+/**
+ * Everyone with approved leave on `dateIso`. The list is the same for every role: all of
+ * today's leave is shown (half-day leave carries its First half / Second half label), so an
+ * employee sees exactly what HR sees. The `now` argument is kept for backwards compatibility.
+ */
 export async function listEmployeesOnLeave(
   dateIso: string,
   now: Date = new Date(),
 ): Promise<OnLeaveDashboardData> {
+  void now;
+
   const cached = onLeaveCache.get(dateIso);
-  if (cached && cached.expiresAt > Date.now()) {
-    return filterEmployeesForDashboardView(cached.value, dateIso, now);
-  }
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
 
   const pending = onLeaveRequests.get(dateIso);
-  if (pending) {
-    const value = await pending;
-    return filterEmployeesForDashboardView(value, dateIso, now);
-  }
+  if (pending) return (await pending).value;
 
   const request = loadEmployeesOnLeave(dateIso)
-    .then((value) => {
+    .then((loaded) => {
       onLeaveCache.set(dateIso, {
-        expiresAt: Date.now() + CACHE_TTL_MS,
-        value,
+        expiresAt: Date.now() + (loaded.complete ? CACHE_TTL_MS : INCOMPLETE_CACHE_TTL_MS),
+        value: loaded.value,
       });
-      return value;
+      return loaded;
     })
     .finally(() => {
       onLeaveRequests.delete(dateIso);
     });
 
   onLeaveRequests.set(dateIso, request);
-  const value = await request;
-  return filterEmployeesForDashboardView(value, dateIso, now);
+  return (await request).value;
 }
 
 export { applicationDateIso, listActiveEmployeesForLeaveTracking };

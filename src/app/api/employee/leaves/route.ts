@@ -27,6 +27,7 @@ import {
   listLeaveBucketEntries,
   type LeaveBucketType,
 } from "@/lib/attendance/leave-policy";
+import { splitLeaveDates } from "@/lib/attendance/leave-days";
 import { formatIsoDate } from "@/lib/attendance/time";
 import { formatIsoDateLabel, formatIsoDateRange } from "@/lib/notifications/format";
 import { notifyLeaveSubmitted } from "@/lib/notifications/leave-events";
@@ -35,18 +36,6 @@ import { toApiErrorMessage } from "@/lib/api/user-facing-error";
 function parseIsoDate(value: string): Date | null {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function getLeaveDatesBetween(start: Date, end: Date): Date[] {
-  const dates: Date[] = [];
-  const current = new Date(start);
-
-  while (current <= end) {
-    dates.push(new Date(current));
-    current.setDate(current.getDate() + 1);
-  }
-
-  return dates;
 }
 
 function normalizeLeaveType(value: unknown): LeaveBucketType {
@@ -295,7 +284,20 @@ export const POST = withActiveSession(async (req, user) => {
       );
     }
 
-    const leaveDates = getLeaveDatesBetween(startDate, endDate);
+    // Saturdays and Sundays are not working days, so they never use leave
+    // (1 Jan Fri – 5 Jan Tue = 3 leave days: Fri, Mon, Tue).
+    const { workingDates: leaveDates, weekendDays } = splitLeaveDates(startDate, endDate);
+    if (leaveDates.length === 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            "The selected dates fall on a weekend (Saturday or Sunday), so no leave is needed. Please choose working days.",
+        },
+        { status: 400 },
+      );
+    }
+
     const rows = await readLeaveBucketRows(leaveRef);
     const usage = countLeaveBucketUsage(rows);
 
@@ -346,7 +348,12 @@ export const POST = withActiveSession(async (req, user) => {
       {
         success: true,
         requestId,
-        message: "Leave request submitted",
+        workingDays: leaveDates.length,
+        skippedWeekendDays: weekendDays,
+        message:
+          weekendDays > 0
+            ? `Leave request submitted for ${leaveDates.length} working day${leaveDates.length === 1 ? "" : "s"} (weekends are not counted)`
+            : "Leave request submitted",
       },
       { status: 201 },
     );

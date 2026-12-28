@@ -15,6 +15,7 @@ import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { summarizeLeaveRange } from "@/lib/attendance/leave-days";
 import { formatIsoDate } from "@/lib/attendance/time";
 import { parseLeaveDisplayDate } from "@/lib/attendance/leave-range-display";
 import { formatLeaveDayCount } from "@/lib/attendance/leave-display";
@@ -407,24 +408,20 @@ export default function LeaveDeskPage() {
     }
   };
 
+  // Saturdays and Sundays do not use leave, so only working days are counted.
+  const leaveDaySummary = (() => {
+    if (isBirthdayLeave || !fromDate) return null;
+    const endDate = isSingleDay || isHalfDay ? fromDate : toDate;
+    if (!endDate) return null;
+    return summarizeLeaveRange(fromDate, endDate);
+  })();
+  const weekendDays = leaveDaySummary?.weekendDays ?? 0;
+  const onlyWeekend = leaveDaySummary != null && leaveDaySummary.workingDays === 0;
+
   const totalDays = (() => {
     if (isBirthdayLeave) return 1;
-    if (!fromDate) return 0;
-
-    const endDate = isSingleDay || isHalfDay ? fromDate : toDate;
-
-    if (!endDate) return 0;
-
-    const start = new Date(fromDate);
-    const end = new Date(endDate);
-
-    const diff = Math.floor((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-
-    if (duration === "full") {
-      return diff;
-    }
-
-    return 0.5;
+    if (!leaveDaySummary || leaveDaySummary.workingDays === 0) return 0;
+    return duration === "full" ? leaveDaySummary.workingDays : 0.5;
   })();
 
   const submitLeaveRequest = async () => {
@@ -459,6 +456,15 @@ export default function LeaveDeskPage() {
         pushToast({
           title: "End Date Required",
           body: "Please select an end date.",
+          variant: "error",
+        });
+        return;
+      }
+
+      if (onlyWeekend) {
+        pushToast({
+          title: "Weekend Selected",
+          body: "The selected dates are on a weekend, so no leave is needed. Please choose working days.",
           variant: "error",
         });
         return;
@@ -514,9 +520,13 @@ export default function LeaveDeskPage() {
       setLeaveType("paid");
       setDuration("full");
       setIsSingleDay(false);
+      const skippedWeekendDays = Number(data.skippedWeekendDays ?? 0);
       pushToast({
         title: "Leave Submitted",
-        body: "Your leave request was submitted for approval.",
+        body:
+          skippedWeekendDays > 0
+            ? `Your leave request was submitted for approval. ${skippedWeekendDays} weekend day${skippedWeekendDays === 1 ? "" : "s"} not counted.`
+            : "Your leave request was submitted for approval.",
         variant: "success",
       });
       await loadBalances();
@@ -752,10 +762,19 @@ export default function LeaveDeskPage() {
 
             <div className="border-ex-border flex flex-wrap items-center justify-between gap-3 border-t pt-4">
               {!isBirthdayLeave ? (
-                <Badge variant="accent">
-                  Total Leave: {totalDays} Day
-                  {totalDays > 0 ? "s" : ""}
-                </Badge>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="accent">
+                    Total Leave: {totalDays} Day
+                    {totalDays > 0 ? "s" : ""}
+                  </Badge>
+                  {weekendDays > 0 ? (
+                    <span className="text-ex-muted text-xs">
+                      {onlyWeekend
+                        ? "These dates are on a weekend, so no leave is needed."
+                        : `${weekendDays} weekend day${weekendDays === 1 ? "" : "s"} not counted`}
+                    </span>
+                  ) : null}
+                </div>
               ) : (
                 <span className="text-ex-muted text-xs">Birthday leave counts as 1 day.</span>
               )}
@@ -763,7 +782,9 @@ export default function LeaveDeskPage() {
                 className="ml-auto w-fit"
                 onClick={submitLeaveRequest}
                 disabled={
-                  formDisabled || (isBirthdayLeave && (!birthdayLeaveDateValue || birthdayPassed))
+                  formDisabled ||
+                  onlyWeekend ||
+                  (isBirthdayLeave && (!birthdayLeaveDateValue || birthdayPassed))
                 }
               >
                 {formDisabled ? (submitting ? "Submitting…" : "Loading…") : "Submit For Approval"}

@@ -277,7 +277,7 @@ export default function DashboardPage() {
   const otherLeaveEmployees = onLeave.filter(
     (employee) => employee.leaveType.toLowerCase() !== "birthday",
   );
-  const canFetchUnapprovedAbsence = canManageLeave && Boolean(user?.sheetRow);
+  const canFetchUnapprovedAbsence = Boolean(user?.sheetRow);
   const unapprovedAbsenceLoading =
     canFetchUnapprovedAbsence && unapprovedAbsenceFetchedDate !== leaveDate;
   const onLeaveSectionLoading = Boolean(user?.sheetRow) && onLeaveLoading;
@@ -434,8 +434,7 @@ export default function DashboardPage() {
     : "Weekend — office is closed";
   // Absent = no punch-in and no approved leave on the selected date. Same list as the
   // "No punch-in" tile, and the same rule as the Attendance This Week chart.
-  const absentEmployees =
-    canManageLeave && unapprovedAbsenceFetchedDate === leaveDate ? unapprovedAbsence : [];
+  const absentEmployees = unapprovedAbsenceFetchedDate === leaveDate ? unapprovedAbsence : [];
   const teamIn = Math.max(0, totalEmployees - onLeave.length - absentEmployees.length);
   const teamAvailability = totalEmployees > 0 ? (teamIn / totalEmployees) * 100 : 100;
 
@@ -456,9 +455,7 @@ export default function DashboardPage() {
       subtitle={
         nonWorkingDay && onLeave.length === 0 && absentEmployees.length === 0
           ? `${closedHoliday ? "Company holiday" : "Weekly off"} · ${displayDate(whosOutDate)}`
-          : canManageLeave
-            ? `Leave and absence for ${displayDate(whosOutDate)}`
-            : `Approved leave for ${displayDate(whosOutDate)}`
+          : `Leave and absence for ${displayDate(whosOutDate)}`
       }
       action={
         <div className="flex flex-col items-end gap-2">
@@ -478,11 +475,9 @@ export default function DashboardPage() {
               <Badge variant={onLeave.length > 0 ? "warning" : "default"}>
                 {onLeave.length} on leave
               </Badge>
-              {canManageLeave ? (
-                <Badge variant={absentEmployees.length > 0 ? "danger" : "default"}>
-                  {absentEmployees.length} absent
-                </Badge>
-              ) : null}
+              <Badge variant={absentEmployees.length > 0 ? "danger" : "default"}>
+                {absentEmployees.length} absent
+              </Badge>
               {canManageLeave ? (
                 <Badge variant={birthdayLeaveEmployees.length > 0 ? "accent" : "default"}>
                   {birthdayLeaveEmployees.length} birthday
