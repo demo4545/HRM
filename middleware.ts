@@ -59,6 +59,33 @@ const GATE_ALLOWED_API_PATHS = [
   "/api/auth/absence-gate",
 ];
 
+const ALLOWED_BROWSER_ORIGINS = new Set(["https://exhibyte-hrm.vercel.app"]);
+
+/**
+ * Reject browser requests carrying an untrusted Origin. This is a defense-in-depth
+ * check only: Origin can be forged by non-browser clients, so API session
+ * authentication and route-level authorization remain mandatory.
+ */
+function hasAllowedApiOrigin(req: NextRequest): boolean {
+  if (!req.nextUrl.pathname.startsWith("/api/")) return true;
+
+  const origin = req.headers.get("origin");
+  // Some same-origin GET/server requests legitimately omit Origin. They remain
+  // protected by the session and authorization checks below / in the route.
+  if (!origin) return true;
+
+  try {
+    const parsed = new URL(origin);
+    if (ALLOWED_BROWSER_ORIGINS.has(parsed.origin)) return true;
+    return (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    );
+  } catch {
+    return false;
+  }
+}
+
 function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
@@ -152,6 +179,15 @@ function redirectToPunch(req: NextRequest) {
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+
+  // Reject cross-origin browser API calls from origins other than the deployed
+  // HRM site and local development. Authentication is still required separately.
+  if (!hasAllowedApiOrigin(req)) {
+    return NextResponse.json(
+      { success: false, message: "Forbidden: untrusted request origin." },
+      { status: 403 },
+    );
+  }
 
   if (
     pathname.startsWith("/_next") ||

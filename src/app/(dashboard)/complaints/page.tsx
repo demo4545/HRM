@@ -203,7 +203,7 @@ export default function ComplaintsPage() {
         title: "Ticket Submitted",
         body: "Your help desk ticket was sent to HR and Super Admin for review.",
         href: "/complaints",
-        variant: "success",
+        variant: "default",
       });
       await Promise.all([loadTickets(), refreshNotifications()]);
     } catch (submitError) {
@@ -248,12 +248,8 @@ export default function ComplaintsPage() {
         delete next[ticket.id];
         return next;
       });
-      pushToast({
-        title: `Ticket ${status.toLowerCase()}`,
-        body: `${ticket.submitterName}'s ticket has been ${status.toLowerCase()}.`,
-        href: "/complaints",
-        variant: "success",
-      });
+      // Do not show a local approval/rejection toast to the reviewing admin.
+      // The employee receives the decision toast through their notification feed.
       await Promise.all([loadTickets(), refreshNotifications()]);
     } catch (reviewError) {
       pushToast({
@@ -276,12 +272,7 @@ export default function ComplaintsPage() {
             : "Raise a ticket for workplace issues and track its status."
         }
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void loadTickets()}
-            disabled={loading}
-          >
+          <Button variant="outline" size="sm" onClick={() => void loadTickets()} disabled={loading}>
             <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </Button>
